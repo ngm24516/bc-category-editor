@@ -391,15 +391,15 @@
     background: var(--panel); border-color: var(--line); color: var(--ink);
   }
   .itemcard[hidden] { @apply hidden; }
-  :is(.itemcard, .itemcard-static) .ic-head b { @apply block leading-snug; }
-  :is(.itemcard, .itemcard-static) .ic-head .mono { @apply block truncate text-[11px]; color: var(--muted); }
-  :is(.itemcard, .itemcard-static) .ic-sec { @apply mt-2 border-t pt-2; border-color: var(--line); }
-  :is(.itemcard, .itemcard-static) .ic-title { @apply mb-1 text-[11px] font-semibold tracking-wide uppercase; color: var(--muted); }
-  :is(.itemcard, .itemcard-static) .ic-row { @apply flex items-baseline justify-between gap-3; }
-  :is(.itemcard, .itemcard-static) .ic-row span { color: var(--muted); }
-  :is(.itemcard, .itemcard-static) .ic-row b { @apply text-right font-semibold tabular-nums; }
-  :is(.itemcard, .itemcard-static) .ic-row small { @apply font-normal; color: var(--muted); }
-  :is(.itemcard, .itemcard-static) .ic-note { @apply mb-1 text-[11.5px] leading-snug; color: var(--muted); }
+  .itemcard .ic-head b { @apply block leading-snug; }
+  .itemcard .ic-head .mono { @apply block truncate text-[11px]; color: var(--muted); }
+  .itemcard .ic-sec { @apply mt-2 border-t pt-2; border-color: var(--line); }
+  .itemcard .ic-title { @apply mb-1 text-[11px] font-semibold tracking-wide uppercase; color: var(--muted); }
+  .itemcard .ic-row { @apply flex items-baseline justify-between gap-3; }
+  .itemcard .ic-row span { color: var(--muted); }
+  .itemcard .ic-row b { @apply text-right font-semibold tabular-nums; }
+  .itemcard .ic-row small { @apply font-normal; color: var(--muted); }
+  .itemcard .ic-note { @apply mb-1 text-[11.5px] leading-snug; color: var(--muted); }
 }
 
 @layer components {
@@ -422,41 +422,71 @@
 
 /* ---- the item window with its price chart (web/price-history.js) */
 @layer components {
-  .ph-modal .box { @apply w-full max-w-[1000px]; }
-  .ph-head { @apply flex items-center gap-3; }
-  .ph-head h2 { @apply leading-tight; }
-  .ph-head .ph-ft { @apply text-xs; color: var(--muted); }
-  .ph-head .ph-close { @apply ml-auto; }
-  .ph-body { @apply flex flex-wrap items-start gap-4; }
-  .ph-chartwrap { @apply relative min-w-[320px] flex-[1_1_560px]; }
-  .ph-bar { @apply mb-2 flex flex-wrap items-center justify-between gap-2; }
-  .ph-ranges { @apply flex gap-1; }
-  .ph-ranges button { @apply px-2 py-0.5 text-xs; }
-  .ph-ranges button.on { background: var(--accent-soft); border-color: var(--accent); }
-  .ph-chart { @apply min-h-[200px]; }
-  .ph-empty { @apply grid min-h-[200px] place-items-center rounded-lg border border-dashed p-6 text-center; border-color: var(--line); color: var(--muted); }
-  .ph-svg { @apply block h-auto w-full; }
+  .ph-modal .box { @apply w-[min(980px,100%)] gap-4 p-5 sm:p-6; }
+  .ph-head { @apply flex items-start gap-3; }
+  .ph-head .ph-icon:empty { @apply hidden; }
+  .ph-head .ph-icon { @apply grid size-12 shrink-0 place-items-center rounded-xl border; border-color: var(--line); }
+  .ph-names { @apply min-w-0 flex-1; }
+  .ph-names h2 { @apply truncate text-xl leading-tight; }
+  .ph-sub { @apply mt-0.5 flex flex-wrap items-center gap-x-2 text-xs; color: var(--muted); }
+  .ph-sub .ph-mkt:not(:empty)::before { content: "·"; @apply mr-2; }
+  .ph-close { @apply grid size-8 shrink-0 place-items-center rounded-lg p-0 text-base leading-none; }
+
+  .ph-tiles { @apply grid gap-2; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+  .ph-tile { @apply flex min-w-0 flex-col rounded-xl border px-3 py-2; border-color: var(--line); }
+  .ph-tile span { @apply truncate text-[11px] font-semibold tracking-wide uppercase; color: var(--muted); }
+  .ph-tile b { @apply truncate text-lg leading-snug font-semibold tabular-nums; }
+  .ph-tile small { @apply truncate text-[11.5px]; color: var(--muted); }
+  .ph-tile.lead { border-color: var(--accent); background: var(--accent-soft); }
+  .ph-tile.lead b { color: var(--accent); }
+  .ph-tile.muted b { color: var(--muted); }
+  .ph-tile.warn { border-color: var(--color-amber-500); background: color-mix(in srgb, var(--color-amber-500) 10%, transparent); }
+  .ph-tile.ok b { color: var(--color-emerald-600); }
+
+  .ph-chartwrap { @apply relative rounded-xl border p-3 sm:p-4; border-color: var(--line); }
+  .ph-bar { @apply mb-2 flex items-center justify-between gap-2; }
+  .ph-bar h3 { @apply m-0 text-sm font-semibold; }
+  .ph-ranges { @apply inline-flex rounded-lg border p-0.5; border-color: var(--line); }
+  .ph-ranges button { @apply rounded-md border-0 bg-transparent px-2.5 py-1 text-xs font-medium shadow-none; color: var(--muted); }
+  .ph-ranges button.on { background: var(--accent-soft); color: var(--accent); }
+  .ph-chart { @apply min-h-[280px] w-full overflow-hidden; }
+  .ph-empty { @apply grid min-h-[280px] place-items-center rounded-lg border border-dashed p-6 text-center text-sm; border-color: var(--line); color: var(--muted); }
+  .ph-svg { @apply block max-w-full; }
   .ph-svg .grid { stroke: var(--line); stroke-width: 1; }
-  .ph-svg .ax { @apply text-[11px]; fill: var(--muted); }
-  .ph-svg .band { fill: var(--accent); fill-opacity: 0.12; }
-  .ph-svg .avg { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 4 3; }
-  .ph-svg .low { fill: none; stroke: var(--accent); stroke-width: 2.25; stroke-linejoin: round; }
-  .ph-svg .lowdot { fill: var(--accent); }
-  .ph-svg .qty { fill: var(--color-amber-500); fill-opacity: 0.35; }
-  .ph-svg .cursor { stroke: var(--ink); stroke-opacity: 0.35; }
-  .ph-svg .hit { fill: transparent; }
-  .ph-legend { @apply mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs; color: var(--muted); }
-  .ph-legend i { @apply mr-1 inline-block h-2.5 w-3.5 rounded-sm align-[-1px]; }
-  .ph-legend .k-low { background: var(--accent); }
-  .ph-legend .k-avg { border-top: 2px dashed var(--muted); @apply h-0 rounded-none align-middle; }
-  .ph-legend .k-band { background: color-mix(in srgb, var(--accent) 15%, transparent); }
+  .ph-svg .ax { @apply text-[11px] tabular-nums; fill: var(--muted); }
+  .ph-svg .band { fill: var(--accent); fill-opacity: 0.13; }
+  .ph-svg .avg { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 4 4; }
+  .ph-svg .low { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+  .ph-svg .lowdot { fill: var(--panel); stroke: var(--accent); stroke-width: 2; }
+  .ph-svg .hot { fill: var(--accent); stroke: var(--panel); stroke-width: 2; }
+  .ph-svg .qty { fill: var(--color-amber-500); fill-opacity: 0.3; }
+  .ph-svg .cursor { stroke: var(--ink); stroke-opacity: 0.3; stroke-dasharray: 3 3; }
+  .ph-svg .hit { fill: transparent; cursor: crosshair; }
+  .ph-legend { @apply mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs; color: var(--muted); }
+  .ph-legend i { @apply mr-1.5 inline-block h-2.5 w-3.5 rounded-sm align-[-1px]; }
+  .ph-legend .k-low { @apply h-[3px] rounded-full align-middle; background: var(--accent); }
+  .ph-legend .k-avg { @apply h-0 rounded-none align-middle; border-top: 2px dashed var(--muted); }
+  .ph-legend .k-band { background: color-mix(in srgb, var(--accent) 18%, transparent); }
   .ph-legend .k-qty { background: color-mix(in srgb, var(--color-amber-500) 40%, transparent); }
-  .ph-tip { @apply pointer-events-none absolute z-10 rounded-md border px-2 py-1.5 text-xs shadow-md; background: var(--panel); border-color: var(--line); }
-  .ph-tip .muted { color: var(--muted); }
-  .itemcard-static { @apply w-72 flex-[0_0_18rem] rounded-lg border p-3 text-[13px]; border-color: var(--line); }
-  .itemcard-static .ic-head { @apply hidden; }
-  .itemcard-static .ic-head + .ic-sec { @apply mt-0 border-t-0 pt-0; }
+  .ph-legend .ph-hint { @apply ml-auto italic; }
+  .ph-notes { @apply text-xs; color: var(--muted); }
+  .ph-notes:empty { @apply hidden; }
+
+  .ph-tip { @apply pointer-events-none absolute z-10 w-72 rounded-xl border p-3 text-xs shadow-xl; background: var(--panel); border-color: var(--line); color: var(--ink); }
+  .ph-tip .tt-day { @apply mb-1.5 text-[13px] font-semibold; }
+  .ph-tip .tt-none { color: var(--muted); }
+  .ph-tip .tt-stats { @apply mb-2 flex gap-3; color: var(--muted); }
+  .ph-tip .tt-stats b { @apply font-semibold tabular-nums; color: var(--ink); }
+  .ph-tip .tt-list { @apply w-full border-collapse; }
+  .ph-tip .tt-list td { @apply border-t py-1 align-top; border-color: var(--line); }
+  .ph-tip .tt-list .pr { @apply pr-2 font-semibold whitespace-nowrap tabular-nums; }
+  .ph-tip .tt-list .best .pr { color: var(--accent); }
+  .ph-tip .tt-list .q { @apply pr-2 whitespace-nowrap tabular-nums; color: var(--muted); }
+  .ph-tip .tt-list .who { @apply w-full break-words; }
+  .ph-tip .tt-list .who small { @apply block text-[11px]; color: var(--muted); }
+  .ph-tip .tt-more, .ph-tip .tt-foot { @apply mt-1.5; color: var(--muted); }
 }
+
 @layer components {
   .prices-on .row .col-price { @apply cursor-pointer; }
   .prices-on .row .col-price:hover { @apply underline decoration-dotted underline-offset-2; }

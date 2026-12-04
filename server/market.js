@@ -115,6 +115,8 @@ export function createMarketRouter({ pool, requireUser, config }) {
   // One item's prices per UTC day, rebuilt from the listings: a listing counts on every day from first to last
   // seen (one still listed in the last read counts up to today). Overpriced listings are left out like everywhere.
   // days: [[day, low, average, high, listings, quantity listed]]; quantity is null when no listing says.
+  // listings: [[price, quantity, owner, shop, first day, last day]], cheapest first: who listed what, for the
+  // chart's day details (at most 2000).
   router.get("/markets/:id/history", async (req, res) => {
     if (!UUID.test(req.params.id)) return bad(res, 404, "not_found", "No such marketplace");
     const ft = req.query.ft;
@@ -128,17 +130,26 @@ export function createMarketRouter({ pool, requireUser, config }) {
          SELECT full_type, percentile_cont(0.5) WITHIN GROUP (ORDER BY price) AS med, count(*) AS cnt
            FROM market_listings WHERE marketplace_id = $1 AND full_type = $2 GROUP BY full_type),
        lst AS (
-         SELECT l.price, l.quantity, l.first_seen,
+         SELECT l.price, l.quantity, l.owner_name, l.shop_name, l.first_seen,
                 CASE WHEN l.last_seen = mk.last_crawl_at THEN greatest(now(), l.last_seen) ELSE greatest(l.first_seen, l.last_seen) END AS until
            FROM market_listings l JOIN stats s USING (full_type) JOIN marketplaces mk ON mk.id = l.marketplace_id
           WHERE l.marketplace_id = $1 AND l.full_type = $2 AND NOT ${OVERPRICED})
-       SELECT to_char(d, 'YYYY-MM-DD') AS day, min(price) AS low, round(avg(price), 2) AS avg, max(price) AS high,
-              count(*) AS n, sum(quantity) AS qty
-         FROM lst, generate_series(date_trunc('day', first_seen AT TIME ZONE 'UTC'), date_trunc('day', until AT TIME ZONE 'UTC'),
-                                   interval '1 day') AS d
-        GROUP BY d ORDER BY d`, [req.params.id, ft]);
+       SELECT json_build_object(
+         'days', (SELECT coalesce(json_agg(json_build_array(day, low, avg, high, n, qty) ORDER BY day), '[]') FROM (
+           SELECT to_char(d, 'YYYY-MM-DD') AS day, min(price) AS low, round(avg(price), 2) AS avg, max(price) AS high,
+                  count(*) AS n, sum(quantity) AS qty
+             FROM lst, generate_series(date_trunc('day', first_seen AT TIME ZONE 'UTC'), date_trunc('day', until AT TIME ZONE 'UTC'),
+                                       interval '1 day') AS d
+            GROUP BY d) x),
+         'listings', (SELECT coalesce(json_agg(json_build_array(price, quantity, owner_name, shop_name, f, t) ORDER BY price, f), '[]') FROM (
+           SELECT price, quantity, owner_name, shop_name, to_char(first_seen AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS f,
+                  to_char(until AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS t
+             FROM lst ORDER BY price, first_seen LIMIT 2000) y)) AS out`, [req.params.id, ft]);
     res.set("Cache-Control", "public, max-age=300");
-    res.json({ ft, days: rows.map(r => [r.day, Number(r.low), Number(r.avg), Number(r.high), Number(r.n), r.qty == null ? null : Number(r.qty)]) });
+    const out = rows[0].out;
+    const num = v => v == null ? null : Number(v);
+    res.json({ ft, days: out.days.map(d => [d[0], num(d[1]), num(d[2]), num(d[3]), num(d[4]), num(d[5])]),
+      listings: out.listings.map(l => [num(l[0]), num(l[1]), l[2], l[3], l[4], l[5]]) });
   });
 
   // The names this account sells under (listings' owner names), kept across computers.

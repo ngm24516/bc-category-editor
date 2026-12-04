@@ -28,6 +28,11 @@ describe("health", () => {
     assert.match(await r.text(), /Better Containers Category Editor/);
     assert.equal(r.headers.get("cache-control"), "no-cache");
   });
+  test("scripts and the stylesheet are checked on every load, so a deploy never mixes old and new", async () => {
+    for (const f of ["/atm.js", "/price-history.js", "/index.html"]) {
+      assert.equal((await fetch(appUrl + f)).headers.get("cache-control"), "no-cache", f);
+    }
+  });
 });
 
 describe("identity", () => {

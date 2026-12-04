@@ -69,8 +69,9 @@ export function createApp({ pool, config, fetchImpl }) {
   app.use(express.static(WEB_DIR, {
     index: "index.html",
     setHeaders(res, file) {
-      // The page itself must always be fresh; the big data and icon files can be cached briefly.
-      res.setHeader("Cache-Control", file.endsWith(".html") ? "no-cache" : "public, max-age=3600");
+      // The pages, their scripts and the stylesheet are checked on every load (a quick 304 when unchanged), so a
+      // deploy never mixes a new page with an old stylesheet; the big data and icon files can be cached briefly.
+      res.setHeader("Cache-Control", /\.(html|js|css)$/.test(file) ? "no-cache" : "public, max-age=3600");
     },
   }));
 
