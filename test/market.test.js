@@ -139,6 +139,10 @@ describe("marketplaces", () => {
       ["2026-11-02", 100, 200, 300, 2, 3],
       ["2026-11-03", 300, 300, 300, 1, 1],
     ], "the 99,999 listing is ignored; other items aren't mixed in");
+    assert.deepEqual(r.listings, [
+      [100, 2, null, null, "2026-11-01", "2026-11-02"],
+      [300, 1, null, null, "2026-11-02", "2026-11-03"],
+    ], "who listed what and when, cheapest first, for the chart's day details");
     // Still listed in the last read: counts every day up to today.
     await pool.query(`INSERT INTO market_listings (marketplace_id, listing_id, price, full_type, first_seen, last_seen)
                       VALUES ($1, 'e', 50, 'Base.Hammer', now() - interval '2 days', '2026-11-25T00:00:00.123456Z')`, [m.id]);
