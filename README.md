@@ -80,6 +80,10 @@ Browser ──► Azure Container Apps (one container, one origin)
   server's Server Economy sandbox settings once (Admin › Marketplaces › Server settings) and everyone who picks it
   gets its prices. Settings a user pastes in the editor win over them.
 - **Now** shows how many are listed at the cheapest price, in parentheses.
+- **Price history:** every listing is kept with its price and when it was first and last seen, so prices per day
+  are rebuilt on request (`GET /api/markets/:id/history?ft=`): daily low, average, high, listings and quantity.
+  Click a price cell or double-click an item (or click an item on the Stockroom page) for the item window: its
+  facts and a chart over 7, 30, 90 days or everything.
 - **Undercut:** under Prices from, **You sell as** takes the owner name(s) on your listings (kept in your account,
   `user_seller_names`, RLS). Items you list that someone else now lists cheaper get an orange outline (editor and
   Stockroom), the hover card says by how much, and **My listings** / **Undercut** under Show filter to them

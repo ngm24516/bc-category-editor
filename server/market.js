@@ -4,6 +4,7 @@
 //   GET    /api/markets                   enabled marketplaces, and the signed-in user's choice and seller names
 //   PUT    /api/markets/choice            { marketplaceId | null }   (signed in; user data, RLS)
 //   GET    /api/markets/:id/prices        { items: { fullType: [avg, low, high, listings, nowLow, owner, shop] } }
+//   GET    /api/markets/:id/history?ft=Base.Axe   that item's prices per UTC day (the price chart)
 //   PUT    /api/markets/sellers           { names: [...] }   the names the user sells under (signed in; RLS)
 //   GET    /api/markets/:id/sellers?names=a,b   those sellers' cheapest current listing of each item
 //   GET    /api/admin/markets             every marketplace with its address, status and counts (admins)
@@ -109,6 +110,35 @@ export function createMarketRouter({ pool, requireUser, config }) {
         (await db.query("SELECT names FROM user_seller_names")).rows[0]?.names ?? []]);
     }
     res.json({ markets: rows.map(r => marketJson(r, false)), choice, sellerNames });
+  });
+
+  // One item's prices per UTC day, rebuilt from the listings: a listing counts on every day from first to last
+  // seen (one still listed in the last read counts up to today). Overpriced listings are left out like everywhere.
+  // days: [[day, low, average, high, listings, quantity listed]]; quantity is null when no listing says.
+  router.get("/markets/:id/history", async (req, res) => {
+    if (!UUID.test(req.params.id)) return bad(res, 404, "not_found", "No such marketplace");
+    const ft = req.query.ft;
+    if (typeof ft !== "string" || ft.length > 200 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_.-]+$/.test(ft)) {
+      return bad(res, 400, "invalid", "Give the item's full type: ?ft=Base.Axe");
+    }
+    const m = (await pool.query("SELECT id FROM marketplaces WHERE id = $1 AND enabled", [req.params.id])).rows[0];
+    if (!m) return bad(res, 404, "not_found", "No such marketplace");
+    const { rows } = await pool.query(
+      `WITH stats AS (
+         SELECT full_type, percentile_cont(0.5) WITHIN GROUP (ORDER BY price) AS med, count(*) AS cnt
+           FROM market_listings WHERE marketplace_id = $1 AND full_type = $2 GROUP BY full_type),
+       lst AS (
+         SELECT l.price, l.quantity, l.first_seen,
+                CASE WHEN l.last_seen = mk.last_crawl_at THEN greatest(now(), l.last_seen) ELSE greatest(l.first_seen, l.last_seen) END AS until
+           FROM market_listings l JOIN stats s USING (full_type) JOIN marketplaces mk ON mk.id = l.marketplace_id
+          WHERE l.marketplace_id = $1 AND l.full_type = $2 AND NOT ${OVERPRICED})
+       SELECT to_char(d, 'YYYY-MM-DD') AS day, min(price) AS low, round(avg(price), 2) AS avg, max(price) AS high,
+              count(*) AS n, sum(quantity) AS qty
+         FROM lst, generate_series(date_trunc('day', first_seen AT TIME ZONE 'UTC'), date_trunc('day', until AT TIME ZONE 'UTC'),
+                                   interval '1 day') AS d
+        GROUP BY d ORDER BY d`, [req.params.id, ft]);
+    res.set("Cache-Control", "public, max-age=300");
+    res.json({ ft, days: rows.map(r => [r.day, Number(r.low), Number(r.avg), Number(r.high), Number(r.n), r.qty == null ? null : Number(r.qty)]) });
   });
 
   // The names this account sells under (listings' owner names), kept across computers.

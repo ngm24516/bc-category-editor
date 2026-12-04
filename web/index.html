@@ -13,6 +13,7 @@
 <script src="stockroom-codec.js"></script>
 <script src="atm.js"></script>
 <script src="item-card.js"></script>
+<script src="price-history.js"></script>
 </head>
 <body>
 <header>
@@ -449,8 +450,9 @@ let PRICES = null;
 const money = v => v.toLocaleString(undefined, { maximumFractionDigits: 2 });
 function priceCells(ft) {
   const p = PRICES && PRICES.get(ft);
-  if (!p) return '<div class="cell col-price muted">–</div><div class="cell col-price col-lh muted">–</div><div class="cell col-price col-lh muted">–</div>' +
-    '<div class="cell col-price col-lh muted">–</div>';
+  // One cell per price column: Avg, Avg low, Low, High, Now.
+  if (!p) return '<div class="cell col-price muted">–</div><div class="cell col-price muted">–</div><div class="cell col-price col-lh muted">–</div>' +
+    '<div class="cell col-price col-lh muted">–</div><div class="cell col-price col-lh muted">–</div>';
   const n = p[3] + (p[3] === 1 ? " listing" : " listings") + (p[7] ? " (" + p[7] + " overpriced ignored)" : "");
   // p[4..6]: the cheapest listing right now (last market read), its owner and shop; null when none is listed now.
   const now = p[4] == null ? '<div class="cell col-price col-lh col-now muted" title="Not listed right now">–</div>'
@@ -827,6 +829,10 @@ $("rows").addEventListener("mousedown", e => {
   const i = +row.dataset.i, it = filtered[i]; if (!it) return;
   e.preventDefault(); $("scroller").focus({ preventScroll: true });
   const multi = e.ctrlKey || e.metaKey;
+  // A price cell, or a double-click anywhere on the row: open the item window.
+  if (!multi && !e.shiftKey && (e.detail === 2 || (PRICES && e.target.closest(".col-price")))) {
+    selected = new Set([it.ft]); anchorIdx = i; setFocus(i); selChanged(); openItem(it); return;
+  }
   if (e.shiftKey && anchorIdx >= 0) {
     selected = selectRange(anchorIdx, i, multi ? selected : null);
   } else if (multi) {
@@ -1710,7 +1716,8 @@ const Market = (() => {
   }
 
   return { init, focus: () => { $("marketSel").focus(); $("marketSel").scrollIntoView({ block: "center" }); },
-    name: () => (markets.find(x => x.id === choice) || {}).name || "the marketplace" };
+    name: () => (markets.find(x => x.id === choice) || {}).name || "the marketplace",
+    current: () => { const m = markets.find(x => x.id === choice); return m && PRICES ? { id: m.id, name: m.name } : null; } };
 })();
 
 // ------------------------------------------------------------ item hover card
@@ -1734,6 +1741,15 @@ const itemCard = ItemCard.attach($("rows"), ".nm", el => {
   return row ? cardFacts(filtered[Number(row.dataset.i)]?.ft) : null;
 });
 $("scroller").addEventListener("scroll", itemCard.hide);
+
+// The item window: its facts and its marketplace prices per day. Double-click a row, press Enter on it, or click
+// one of its price cells.
+function openItem(it) {
+  if (!it) return;
+  itemCard.hide();
+  PriceHistory.open({ ft: it.ft, name: it.name, iconHtml: iconHtml(it.icon, 40), facts: cardFacts(it.ft), market: Market.current() });
+}
+// (Handled on mousedown: selecting redraws the rows, so a click or double-click target is gone by then.)
 
 // ------------------------------------------------------------ boot
 async function boot() {
