@@ -391,15 +391,15 @@
     background: var(--panel); border-color: var(--line); color: var(--ink);
   }
   .itemcard[hidden] { @apply hidden; }
-  .itemcard .ic-head b { @apply block leading-snug; }
-  .itemcard .ic-head .mono { @apply block truncate text-[11px]; color: var(--muted); }
-  .itemcard .ic-sec { @apply mt-2 border-t pt-2; border-color: var(--line); }
-  .itemcard .ic-title { @apply mb-1 text-[11px] font-semibold tracking-wide uppercase; color: var(--muted); }
-  .itemcard .ic-row { @apply flex items-baseline justify-between gap-3; }
-  .itemcard .ic-row span { color: var(--muted); }
-  .itemcard .ic-row b { @apply text-right font-semibold tabular-nums; }
-  .itemcard .ic-row small { @apply font-normal; color: var(--muted); }
-  .itemcard .ic-note { @apply mb-1 text-[11.5px] leading-snug; color: var(--muted); }
+  :is(.itemcard, .itemcard-static) .ic-head b { @apply block leading-snug; }
+  :is(.itemcard, .itemcard-static) .ic-head .mono { @apply block truncate text-[11px]; color: var(--muted); }
+  :is(.itemcard, .itemcard-static) .ic-sec { @apply mt-2 border-t pt-2; border-color: var(--line); }
+  :is(.itemcard, .itemcard-static) .ic-title { @apply mb-1 text-[11px] font-semibold tracking-wide uppercase; color: var(--muted); }
+  :is(.itemcard, .itemcard-static) .ic-row { @apply flex items-baseline justify-between gap-3; }
+  :is(.itemcard, .itemcard-static) .ic-row span { color: var(--muted); }
+  :is(.itemcard, .itemcard-static) .ic-row b { @apply text-right font-semibold tabular-nums; }
+  :is(.itemcard, .itemcard-static) .ic-row small { @apply font-normal; color: var(--muted); }
+  :is(.itemcard, .itemcard-static) .ic-note { @apply mb-1 text-[11.5px] leading-snug; color: var(--muted); }
 }
 
 @layer components {
@@ -418,4 +418,50 @@
   #fStatus .cnt { @apply text-[11px] tabular-nums; color: var(--muted); }
   .sr-table tr.undercut td { background: color-mix(in srgb, var(--color-amber-500) 9%, transparent); }
   .sr-table tr.undercut td:first-child { box-shadow: inset 3px 0 0 var(--color-amber-500); }
+}
+
+/* ---- the item window with its price chart (web/price-history.js) */
+@layer components {
+  .ph-modal .box { @apply w-full max-w-[1000px]; }
+  .ph-head { @apply flex items-center gap-3; }
+  .ph-head h2 { @apply leading-tight; }
+  .ph-head .ph-ft { @apply text-xs; color: var(--muted); }
+  .ph-head .ph-close { @apply ml-auto; }
+  .ph-body { @apply flex flex-wrap items-start gap-4; }
+  .ph-chartwrap { @apply relative min-w-[320px] flex-[1_1_560px]; }
+  .ph-bar { @apply mb-2 flex flex-wrap items-center justify-between gap-2; }
+  .ph-ranges { @apply flex gap-1; }
+  .ph-ranges button { @apply px-2 py-0.5 text-xs; }
+  .ph-ranges button.on { background: var(--accent-soft); border-color: var(--accent); }
+  .ph-chart { @apply min-h-[200px]; }
+  .ph-empty { @apply grid min-h-[200px] place-items-center rounded-lg border border-dashed p-6 text-center; border-color: var(--line); color: var(--muted); }
+  .ph-svg { @apply block h-auto w-full; }
+  .ph-svg .grid { stroke: var(--line); stroke-width: 1; }
+  .ph-svg .ax { @apply text-[11px]; fill: var(--muted); }
+  .ph-svg .band { fill: var(--accent); fill-opacity: 0.12; }
+  .ph-svg .avg { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 4 3; }
+  .ph-svg .low { fill: none; stroke: var(--accent); stroke-width: 2.25; stroke-linejoin: round; }
+  .ph-svg .lowdot { fill: var(--accent); }
+  .ph-svg .qty { fill: var(--color-amber-500); fill-opacity: 0.35; }
+  .ph-svg .cursor { stroke: var(--ink); stroke-opacity: 0.35; }
+  .ph-svg .hit { fill: transparent; }
+  .ph-legend { @apply mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs; color: var(--muted); }
+  .ph-legend i { @apply mr-1 inline-block h-2.5 w-3.5 rounded-sm align-[-1px]; }
+  .ph-legend .k-low { background: var(--accent); }
+  .ph-legend .k-avg { border-top: 2px dashed var(--muted); @apply h-0 rounded-none align-middle; }
+  .ph-legend .k-band { background: color-mix(in srgb, var(--accent) 15%, transparent); }
+  .ph-legend .k-qty { background: color-mix(in srgb, var(--color-amber-500) 40%, transparent); }
+  .ph-tip { @apply pointer-events-none absolute z-10 rounded-md border px-2 py-1.5 text-xs shadow-md; background: var(--panel); border-color: var(--line); }
+  .ph-tip .muted { color: var(--muted); }
+  .itemcard-static { @apply w-72 flex-[0_0_18rem] rounded-lg border p-3 text-[13px]; border-color: var(--line); }
+  .itemcard-static .ic-head { @apply hidden; }
+  .itemcard-static .ic-head + .ic-sec { @apply mt-0 border-t-0 pt-0; }
+}
+@layer components {
+  .prices-on .row .col-price { @apply cursor-pointer; }
+  .prices-on .row .col-price:hover { @apply underline decoration-dotted underline-offset-2; }
+}
+@layer components {
+  .sr-table td.sr-item { @apply cursor-pointer; }
+  .sr-table td.sr-item:hover .nm1 { @apply underline decoration-dotted underline-offset-2; }
 }

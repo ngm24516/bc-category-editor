@@ -13,6 +13,7 @@
 <script src="stockroom-codec.js"></script>
 <script src="atm.js"></script>
 <script src="item-card.js"></script>
+<script src="price-history.js"></script>
 </head>
 <body class="admin stockroom">
 <header>
@@ -217,7 +218,14 @@ function cardFacts(ft) {
   if (m && f.market) f.market.mine = { price: m[0], qty: m[1], undercut: undercut(ft) };
   return f;
 }
-ItemCard.attach(document.body, ".sr-item", el => cardFacts(el.dataset.ft));
+const srCard = ItemCard.attach(document.body, ".sr-item", el => cardFacts(el.dataset.ft));
+// Click an item: its facts and its marketplace prices per day.
+document.addEventListener("click", e => {
+  const el = e.target.closest(".sr-item"); if (!el) return;
+  const ft = el.dataset.ft, m = markets.find(x => x.id === choice);
+  srCard.hide();
+  PriceHistory.open({ ft, name: (LOOK.items[ft] || {}).name || ft, iconHtml: icon(ft), facts: cardFacts(ft), market: m && PRICES ? { id: m.id, name: m.name } : null });
+});
 
 function message(html) { $("page").innerHTML = `<div class="panel"><div class="empty">${html}</div></div>`; }
 

@@ -125,6 +125,32 @@ describe("marketplaces", () => {
     assert.deepEqual([p["Base.Leek"][2], p["Base.Journal"][2], p["Base.IDCard"][0]], [1000, 99999, 99999], "rules off: everything counts");
   });
 
+  test("price history: low, average and high per day, rebuilt from when each listing was seen", async () => {
+    const { body: m } = await addMarket();
+    await pool.query("UPDATE marketplaces SET last_crawl_at = '2026-11-25T00:00:00.123456Z' WHERE id = $1", [m.id]);
+    await pool.query(`INSERT INTO market_listings (marketplace_id, listing_id, price, full_type, quantity, first_seen, last_seen) VALUES
+      ($1, 'a', 100, 'Base.Axe', 2, '2026-11-01T10:00Z', '2026-11-02T22:00Z'),
+      ($1, 'b', 300, 'Base.Axe', 1, '2026-11-02T09:00Z', '2026-11-03T09:00Z'),
+      ($1, 'c', 99999, 'Base.Axe', 1, '2026-11-02T09:00Z', '2026-11-03T09:00Z'),
+      ($1, 'd', 5, 'Base.Saw', 1, '2026-11-02T09:00Z', '2026-11-03T09:00Z')`, [m.id]);
+    const r = await (await api(null, "GET", `/api/markets/${m.id}/history?ft=Base.Axe`)).json();
+    assert.deepEqual(r.days, [
+      ["2026-11-01", 100, 100, 100, 1, 2],
+      ["2026-11-02", 100, 200, 300, 2, 3],
+      ["2026-11-03", 300, 300, 300, 1, 1],
+    ], "the 99,999 listing is ignored; other items aren't mixed in");
+    // Still listed in the last read: counts every day up to today.
+    await pool.query(`INSERT INTO market_listings (marketplace_id, listing_id, price, full_type, first_seen, last_seen)
+                      VALUES ($1, 'e', 50, 'Base.Hammer', now() - interval '2 days', '2026-11-25T00:00:00.123456Z')`, [m.id]);
+    const h = await (await api(null, "GET", `/api/markets/${m.id}/history?ft=Base.Hammer`)).json();
+    assert.equal(h.days.length, 3);
+    assert.equal(h.days.at(-1)[0], new Date().toISOString().slice(0, 10));
+    assert.equal((await api(null, "GET", `/api/markets/${m.id}/history`)).status, 400);
+    assert.equal((await api(null, "GET", `/api/markets/${m.id}/history?ft=bad`)).status, 400);
+    assert.equal((await api(null, "GET", "/api/markets/00000000-0000-0000-0000-000000000000/history?ft=Base.Axe")).status, 404);
+    assert.deepEqual((await (await api(null, "GET", `/api/markets/${m.id}/history?ft=Base.Nothing`)).json()).days, []);
+  });
+
   test("seller names: kept per account (RLS), and what those sellers list now, to spot being undercut", async () => {
     assert.equal((await api(null, "PUT", "/api/markets/sellers", { names: ["Nate"] })).status, 401);
     for (const bad of ["Nate", [1], Array(11).fill("x"), ["a,b"], ["x".repeat(61)]]) {
