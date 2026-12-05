@@ -160,12 +160,22 @@ npm run lint
   profile's own. The profile's server decides the marketplace (and so the ATM, store and Black Market prices), and its
   player name is always one of your seller names. Existing setups became OneLife profiles in migration 015.
 - The **server menu** (top bar) shows the profile's server and its services: Stockroom, and Reset Stockroom books.
+- **Profile settings** (`#settings` in the editor, `PATCH /api/sets/:id/settings`, migration 017) is where a profile's
+  children live: server and player name, prices from (`marketplace_id`, else the server's), the names you sell as
+  (`seller_names`), ATM sell % and other Server Economy overrides (`economy`), mods, .ini load/save and Stockroom. A new
+  profile asks for prices from, sell-as names and ATM sell % up front. Migration 017 copied the old per-user
+  marketplace choice and seller names into profiles.
+- **Zomboid folder** (`web/zomboid-folder.js`): in Chrome and Edge the user connects `%USERPROFILE%\Zomboid\Lua`
+  once (the handle is kept in IndexedDB); then file windows open in `Lua\BetterContainers` or `Lua\Stockroom`, and
+  .ini files load and save there in one click. Other browsers fall back to the normal file input.
 
 ## Stockroom
 
-- Inventories belong to a profile (`stockroom_characters.set_id`). Each import that changed a character's
+- Inventories belong to a profile (`stockroom_characters.set_id`). A character's identity drops the server's
+  display name (it changes between saves), so re-imports stay one character; migration 017 merged duplicates. Each import that changed a character's
   inventory is kept (`stockroom_snapshots`, last 100), and **Changes** compares any two imports: what came in and went
   out, with the value change at average daily lows.
 - **Targets** (`stockroom_targets`, migration 016): how many of an item to keep, how many items of a game category,
-  or a market value to reach (everything or one category). The Targets tab shows a progress ring and a bar per target,
+  or a market value to reach (everything or one category). The picker adds many at once: search, filter by
+  category, tick items (or all shown) or categories, and give one number, or "what I have now + N". The Targets tab shows a progress ring and a bar per target,
   with what's missing and what buying the missing items would cost; item targets also get a column in the inventory.

@@ -131,4 +131,15 @@ describe("stockroom", () => {
     await api(alice, "PUT", "/api/stockroom/targets", { set: p, targets: [] });
     assert.deepEqual((await (await api(alice, "GET", `/api/stockroom/targets?set=${p}`)).json()).targets, []);
   });
+
+  test("the same character stays one character when the server's display name changes between saves", async () => {
+    const p = await profile(alice, "Nate");
+    const a = await (await api(alice, "PUT", "/api/stockroom", { set: p, characters: [character({ identity: "1.2.3.4:16261:OneLife|w1|Nate", items: { "Base.Axe": 1 } })] })).json();
+    const b = await (await api(alice, "PUT", "/api/stockroom", { set: p, characters: [character({ identity: "1.2.3.4:16261:One/Life|w1|Nate", items: { "Base.Axe": 4 } })] })).json();
+    assert.equal(a.characters[0].id, b.characters[0].id);
+    assert.equal(b.characters[0].imports, 2);
+    const h = await (await api(alice, "GET", `/api/stockroom/${a.characters[0].id}/history`)).json();
+    assert.deepEqual(h.changes.items, [["Base.Axe", 1, 4]]);
+    assert.equal((await (await api(alice, "GET", `/api/stockroom?set=${p}`)).json()).characters.length, 1);
+  });
 });

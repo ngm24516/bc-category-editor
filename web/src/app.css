@@ -597,3 +597,73 @@
   .mini.mid i { background: var(--color-amber-500); }
   .mini.low i { background: var(--color-rose-500); }
 }
+
+/* ---- profile settings (a page over the editor) and the sidebar summary */
+@layer components {
+  .settings-view { @apply fixed inset-0 z-30 overflow-y-auto pb-10; background: var(--bg); }
+  .settings-view[hidden] { display: none !important; }
+  body.setv-on { @apply overflow-hidden; }
+  .setv-bar { @apply sticky top-0 z-10 flex flex-wrap items-baseline gap-x-4 gap-y-1 border-b px-6 py-4; background: var(--panel); border-color: var(--line); }
+  .setv-bar h2 { @apply m-0 text-xl; }
+  .setv-bar .linkish { @apply text-sm font-semibold; color: var(--accent); }
+  .setv-grid { @apply mx-auto grid max-w-6xl gap-4 px-6 pt-6 lg:grid-cols-2; }
+  .setv-card { @apply flex flex-col gap-1 rounded-xl border p-5; background: var(--panel); border-color: var(--line); }
+  .setv-card[hidden] { display: none !important; }
+  .setv-card h3 { @apply m-0 text-base font-semibold; }
+  .setv-card .help { @apply text-[12.5px] leading-snug; color: var(--muted); }
+  .setv-card label { @apply mt-2 text-xs font-semibold; }
+  .setv-card .acts { @apply mt-3 flex flex-wrap items-center gap-2; }
+  .setv-card #marketBox, .setv-card #atmBox { @apply flex flex-col gap-1; }
+  .setv-card #atmBox { @apply mt-3 border-t pt-3; border-color: var(--line); }
+  .setv-mods ul { @apply m-0 mt-1 list-none columns-2 p-0 text-sm; }
+  .setv-mods li { @apply truncate py-0.5; }
+  .setv-count { @apply text-sm font-semibold; }
+  .setv-folder { @apply rounded-lg border p-3; border-color: var(--line); background: var(--bg); }
+  .setv-folder .acts { @apply mt-2; }
+  .prof-sum { @apply rounded-lg border p-3; border-color: var(--line); background: var(--panel); }
+  .prof-sum-lines { @apply my-1 flex flex-col gap-0.5 text-[12.5px]; }
+  .prof-sum .warn-txt { color: var(--color-amber-600); }
+  .prof-sum button { @apply mt-2 w-full; }
+  .primary-soft { background: var(--accent-soft); color: var(--accent); border-color: transparent; @apply font-semibold; }
+  .prof-new { @apply flex flex-col gap-1; }
+  .prof-new[hidden] { display: none !important; }
+}
+
+/* ---- Stockroom target picker */
+@layer components {
+  .sr-tg-launch { @apply my-2 grid gap-2 sm:grid-cols-3; }
+  .sr-tg-launch button { @apply flex flex-col items-start gap-0.5 rounded-xl px-4 py-3 text-left; }
+  .sr-tg-launch button small { @apply text-xs font-normal opacity-80; }
+  .pk-modal .box { @apply flex max-h-[min(860px,calc(100vh-40px))] w-[min(860px,100%)] flex-col gap-3 p-0; }
+  .pk-head { @apply flex flex-wrap items-center gap-3 border-b px-5 pt-4 pb-3; border-color: var(--line); }
+  .pk-head h2 { @apply m-0 mr-auto text-lg; }
+  .pk-modes { @apply inline-flex rounded-lg border p-0.5; border-color: var(--line); }
+  .pk-modes button { @apply rounded-md border-0 bg-transparent px-3 py-1 text-sm font-semibold shadow-none; color: var(--muted); }
+  .pk-modes button[aria-selected="true"] { background: var(--accent-soft); color: var(--accent); }
+  .pk-x { @apply grid size-8 place-items-center p-0; }
+  .pk-tools { @apply flex flex-wrap items-center gap-3 px-5; }
+  .pk-tools input[type="search"] { @apply min-w-64 flex-1; }
+  .pk-own { @apply flex items-center gap-2 text-sm whitespace-nowrap; }
+  .pk-own[hidden], .pk-chips[hidden], .pk-how[hidden] { display: none !important; }
+  .pk-chips { @apply flex max-h-24 flex-wrap gap-1.5 overflow-y-auto px-5; }
+  .pk-chips button { @apply rounded-full px-2.5 py-0.5 text-xs font-medium; }
+  .pk-chips button small { @apply opacity-60; }
+  .pk-chips button.on { background: var(--accent); border-color: var(--accent); color: white; }
+  .pk-list { @apply min-h-40 flex-1 overflow-y-auto border-y; border-color: var(--line); }
+  .pk-row { @apply m-0 flex cursor-pointer items-center gap-3 border-b px-5 py-2 text-sm font-normal; border-color: var(--line); }
+  .pk-row:hover { background: var(--bg); }
+  .pk-row.on { background: var(--accent-soft); }
+  .pk-row input { @apply size-4 shrink-0; }
+  .pk-row .ic { @apply block shrink-0; }
+  .pk-all { @apply sticky top-0 z-10 font-semibold; background: var(--panel); }
+  .pk-main { @apply flex min-w-0 flex-1 flex-col; }
+  .pk-main b { @apply truncate font-medium; }
+  .pk-main small { @apply truncate text-xs; color: var(--muted); }
+  .pk-right { @apply flex flex-col items-end text-xs whitespace-nowrap tabular-nums; }
+  .pk-right em { @apply mt-0.5 rounded px-1.5 not-italic font-semibold; background: var(--accent-soft); color: var(--accent); }
+  .pk-more { @apply px-5 py-6 text-center text-sm; }
+  .pk-foot { @apply flex flex-wrap items-center gap-2 px-5 pb-4; }
+  .pk-foot .spacer { @apply flex-1; }
+  .pk-foot #pkSel { @apply text-sm font-semibold; }
+  .pk-foot input[type="number"] { @apply w-32; }
+}

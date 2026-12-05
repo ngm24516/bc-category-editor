@@ -111,4 +111,24 @@ describe("servers and profiles", () => {
     const read = await (await api(alice, "GET", `/api/sets/${p.id}`)).json();
     assert.deepEqual([read.server, read.mods], [null, [m2, m1]]);
   });
+
+  test("profile settings: marketplace, seller names and own economy settings, private to the profile's owner", async () => {
+    const { body: s } = await addServer();
+    const p = await (await api(alice, "POST", "/api/sets", { name: "Nate", serverId: s.id, playerName: "Nate", ...EMPTY })).json();
+    assert.deepEqual([p.marketplaceId, p.sellerNames, p.economy], [null, [], null], "the server's marketplace until one is chosen");
+    const r = await api(alice, "PATCH", `/api/sets/${p.id}/settings`, { marketplaceId: market, sellerNames: ["Nate", " Shop ", "nate"], economy: { SellValuePercent: 200 } });
+    assert.equal(r.status, 200);
+    const got = await r.json();
+    assert.deepEqual([got.marketplaceId, got.sellerNames, got.economy], [market, ["Nate", "Shop"], { SellValuePercent: 200 }]);
+    assert.equal(got.version, p.version, "settings don't bump the contents' version");
+    const again = await (await api(alice, "PATCH", `/api/sets/${p.id}/settings`, { marketplaceId: null, economy: null, name: "Nate on OneLife" })).json();
+    assert.deepEqual([again.marketplaceId, again.economy, again.name, again.sellerNames], [null, null, "Nate on OneLife", ["Nate", "Shop"]]);
+    for (const bad of [{}, { marketplaceId: "x" }, { marketplaceId: "00000000-0000-0000-0000-000000000000" }, { sellerNames: "Nate" },
+      { economy: { HubX: 1 } }, { name: "" }, { serverId: "00000000-0000-0000-0000-000000000000" }]) {
+      assert.equal((await api(alice, "PATCH", `/api/sets/${p.id}/settings`, bad)).status, 400, JSON.stringify(bad));
+    }
+    assert.equal((await api(bob, "PATCH", `/api/sets/${p.id}/settings`, { sellerNames: ["Bob"] })).status, 404, "Bob can't change Alice's profile");
+    assert.equal((await api(null, "PATCH", `/api/sets/${p.id}/settings`, { sellerNames: ["X"] })).status, 401);
+    assert.deepEqual((await (await api(alice, "GET", `/api/sets/${p.id}`)).json()).sellerNames, ["Nate", "Shop"]);
+  });
 });

@@ -14,6 +14,7 @@
 <script src="atm.js"></script>
 <script src="item-card.js"></script>
 <script src="price-history.js"></script>
+<script src="zomboid-folder.js"></script>
 </head>
 <body>
 <header>
@@ -32,9 +33,8 @@
   </div>
   <div class="files">
     <input type="file" id="fileIn" accept=".ini,.txt" multiple hidden>
-    <button id="btnMods">Mods…</button>
+    <button id="btnSettings" title="Mods, imports and exports, marketplace prices, Stockroom">⚙ Profile settings</button>
     <button id="btnStock" hidden title="Shown when a mod in this profile includes Stockroom">Stockroom books…</button>
-    <button id="btnLoad">Load .ini files…</button>
     <button id="btnSave" class="primary">Save to game…</button>
   </div>
   <div class="usermenu" id="userMenu" hidden></div>
@@ -77,20 +77,10 @@
         <button data-v="undercut" class="mkt-mine undercut-btn" hidden title="Items you list that someone else now lists cheaper"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5 15 14H1z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 6v4M8 11.8v.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>Undercut <span class="cnt" id="cntUndercut"></span></button>
       </div>
     </div>
-    <div id="marketBox" hidden>
-      <label for="marketSel">Prices from</label>
-      <select id="marketSel"><option value="">No prices</option></select>
-      <div class="help" id="marketFrom" style="margin-top:4px" hidden></div>
-      <div class="help" id="marketInfo" style="margin-top:4px"></div>
-      <label for="sellerNames" style="margin-top:8px">You sell as</label>
-      <input type="text" id="sellerNames" placeholder="Your name on the marketplace" autocomplete="off" spellcheck="false">
-      <div class="help" style="margin-top:4px"><span id="sellerHelp">The owner name on your listings (several: separate with commas).</span> Items you list that someone else now sells cheaper get an orange outline; <b>Undercut</b> under Show lists them.</div>
-    </div>
-    <div id="atmBox" hidden>
-      <label for="atmPct">ATM sell %</label>
-      <input type="number" id="atmPct" min="0" max="10000" step="1" value="25">
-      <div class="help" style="margin-top:4px">Server Economy's ATM pays each item's value × this percent (your server's <b>SellValuePercent</b>) × the item's category percents. <span id="atmSrc"></span></div>
-      <button id="atmServerBtn" style="margin-top:6px">Server settings…</button>
+    <div class="prof-sum" id="profSum">
+      <label>This profile</label>
+      <div class="prof-sum-lines" id="profSumLines"></div>
+      <button id="btnSettings2" class="primary-soft">Profile settings…</button>
     </div>
     <div>
       <label for="blk">Category blacklist (Mod Options)</label>
@@ -133,6 +123,66 @@
   <ul id="pickList"></ul>
 </div>
 
+
+<div class="settings-view" id="settingsView" hidden role="dialog" aria-modal="true" aria-labelledby="setvTitle">
+  <div class="setv-bar">
+    <button id="setvBack" class="linkish">← Back to the editor</button>
+    <h2 id="setvTitle">Profile settings</h2>
+    <span class="muted" id="setvSub"></span>
+  </div>
+  <div class="setv-grid">
+    <section class="setv-card" id="setvProfile">
+      <h3>Profile</h3>
+      <p class="help">One of your Project Zomboid accounts on a server.</p>
+      <form id="setvForm" class="prof-form" autocomplete="off">
+        <label for="setvServer">Server</label><select id="setvServer"></select>
+        <label for="setvPlayer">Player name</label><input type="text" id="setvPlayer" maxlength="60" placeholder="Your name in the game">
+        <label for="setvName">Profile name</label><input type="text" id="setvName" maxlength="80">
+        <div class="acts"><button type="button" id="setvDelete" class="danger">Delete profile…</button><span class="spacer"></span><button type="submit" class="primary">Save</button></div>
+      </form>
+    </section>
+    <section class="setv-card" id="setvMarket">
+      <h3>Marketplace and prices</h3>
+      <p class="help" id="setvMarketOff" hidden>No marketplace has been added yet, so there are no prices to set up.</p>
+    <div id="marketBox" hidden>
+      <label for="marketSel">Prices from</label>
+      <select id="marketSel"><option value="">No prices</option></select>
+      <div class="help" id="marketFrom" style="margin-top:4px" hidden></div>
+      <div class="help" id="marketInfo" style="margin-top:4px"></div>
+      <label for="sellerNames" style="margin-top:8px">You sell as</label>
+      <input type="text" id="sellerNames" placeholder="Your name on the marketplace" autocomplete="off" spellcheck="false">
+      <div class="help" style="margin-top:4px"><span id="sellerHelp">The owner name on your listings (several: separate with commas).</span> Items you list that someone else now sells cheaper get an orange outline; <b>Undercut</b> under Show lists them.</div>
+    </div>
+    <div id="atmBox" hidden>
+      <label for="atmPct">ATM sell %</label>
+      <input type="number" id="atmPct" min="0" max="10000" step="1" value="25">
+      <div class="help" style="margin-top:4px">Server Economy's ATM pays each item's value × this percent (your server's <b>SellValuePercent</b>) × the item's category percents. <span id="atmSrc"></span></div>
+      <button id="atmServerBtn" style="margin-top:6px">Server settings…</button>
+    </div>
+    </section>
+    <section class="setv-card" id="setvMods">
+      <h3>Mods</h3>
+      <p class="help">The item list is the base game plus these mods. A profile on a server started with the server's mods; they're this profile's own now.</p>
+      <div class="setv-mods" id="setvModList"></div>
+      <div class="acts"><button id="btnMods">Mods…</button></div>
+    </section>
+    <section class="setv-card" id="setvFiles">
+      <h3>Imports and exports</h3>
+      <div class="setv-folder" id="zfBox"></div>
+      <div class="acts">
+        <button id="btnLoad">Load .ini files…</button>
+        <button id="btnSave2">Save to game…</button>
+      </div>
+      <p class="help">Load your current <span class="mono">CategoryOverrides.ini</span> and <span class="mono">CustomCategories.ini</span>, or write this profile's categories back for Better Containers.</p>
+    </section>
+    <section class="setv-card" id="setvStock" hidden>
+      <h3>Stockroom</h3>
+      <p class="help" id="setvStockTxt"></p>
+      <div class="acts"><a class="btn" href="/stockroom" id="setvStockLink">Open Stockroom</a></div>
+    </section>
+  </div>
+</div>
+
 <div class="modal" id="saveModal">
   <div class="box">
     <h2>Save to the game</h2>
@@ -150,7 +200,9 @@
     </div>
     <div class="acts">
       <button id="btnSaveClose">Close</button>
-      <button id="btnZip" class="primary">Download BetterContainers.zip</button>
+      <button id="btnConnectSave" hidden title="Connect %USERPROFILE%\Zomboid\Lua once to save straight into it">Connect Zomboid folder…</button>
+      <button id="btnZip">Download BetterContainers.zip</button>
+      <button id="btnWrite" class="primary" hidden>Write to the game folder</button>
     </div>
     <div class="muted" id="zipNote" style="font-size:12.5px"></div>
   </div>
@@ -231,6 +283,15 @@
       <input type="text" id="profPlayer" maxlength="60" placeholder="Your name in the game, e.g. Nate">
       <label for="profName">Profile name</label>
       <input type="text" id="profName" maxlength="80" placeholder="e.g. Nate on OneLife">
+      <div id="profNewOnly" class="prof-new">
+        <label for="profMarket">Prices from</label>
+        <select id="profMarket"></select>
+        <label for="profSellers">You sell as</label>
+        <input type="text" id="profSellers" maxlength="300" placeholder="Your owner name on the marketplace (commas between several)">
+        <label for="profAtm">ATM sell %</label>
+        <input type="number" id="profAtm" min="0" max="10000" step="1">
+        <div class="help" id="profAtmHelp"></div>
+      </div>
       <label class="chk" id="profCopyRow"><input type="checkbox" id="profCopy" checked> Start with the category choices on screen</label>
       <div class="acts">
         <button type="button" id="setDelete" class="danger">Delete profile…</button>
@@ -504,6 +565,13 @@ function showMineFilters() {
 let ATM = new Map(), ATM_COND = new Set(), ATM_DEF = {}, ATM_USER = ATMCalc.load(), ATM_MKT = {}, ATM_SET = { ...ATM_USER };
 let SHOP = new Map(), BM = new Map();
 const setEconomy = () => { ATM_SET = { ...ATM_MKT, ...ATM_USER }; };
+// Your own economy settings belong to the profile (signed in), else to this browser.
+let economyTimer = null;
+function saveEconomy() {
+  if (!Account.currentId()) { ATMCalc.save(ATM_USER); return; }
+  clearTimeout(economyTimer);
+  economyTimer = setTimeout(() => Account.patchSettings({ economy: Object.keys(ATM_USER).length ? ATM_USER : null }), 500);
+}
 // The mod.info ids in this setup, for the Stockroom page's ATM values (some depend on other mods).
 const SETUP_MODIDS_KEY = "bcedit.modids.v1";
 const atmPrice = ft => ATM.has(ft) ? ATMCalc.payout(ATM.get(ft), ATM_SET, ATM_DEF) : null;
@@ -542,14 +610,15 @@ function economySource() {
   return "Using the mod's default settings: pick your server's marketplace, or paste its settings.";
 }
 function showAtmSettings() {
-  $("atmPct").value = ATMCalc.sellPercent(ATM_SET, ATM_DEF);
+  if (document.activeElement !== $("atmPct")) $("atmPct").value = ATMCalc.sellPercent(ATM_SET, ATM_DEF);
   $("atmSrc").textContent = economySource();
+  try { Settings.renderSummary(); } catch (e) { /* before the settings page exists */ }
 }
 $("atmPct").addEventListener("input", () => {
   const v = Number($("atmPct").value);
   if (!($("atmPct").value !== "" && v >= 0 && v <= 10000)) return;
   ATM_USER = { ...ATM_USER, SellValuePercent: v }; setEconomy();
-  ATMCalc.save(ATM_USER); showAtmSettings(); applyFilters();
+  saveEconomy(); showAtmSettings(); applyFilters();
 });
 function atmFoundText() {
   const found = ATMCalc.parse($("atmText").value), n = Object.keys(found).length;
@@ -566,9 +635,9 @@ $("atmServerBtn").onclick = () => {
 };
 $("atmText").addEventListener("input", atmFoundText);
 $("atmCancel").onclick = () => $("atmModal").classList.remove("on");
-$("atmReset").onclick = () => { ATM_USER = {}; setEconomy(); ATMCalc.save(ATM_USER); $("atmModal").classList.remove("on"); showAtmSettings(); applyFilters(); };
+$("atmReset").onclick = () => { ATM_USER = {}; setEconomy(); saveEconomy(); $("atmModal").classList.remove("on"); showAtmSettings(); applyFilters(); };
 $("atmApply").onclick = () => {
-  ATM_USER = atmFoundText(); setEconomy(); ATMCalc.save(ATM_USER); $("atmModal").classList.remove("on"); showAtmSettings(); applyFilters();
+  ATM_USER = atmFoundText(); setEconomy(); saveEconomy(); $("atmModal").classList.remove("on"); showAtmSettings(); applyFilters();
   toast("Using your server's settings.");
 };
 
@@ -1035,7 +1104,18 @@ async function loadFiles(list) {
   notice("Loaded " + got.map(esc).join(" · "), "info");
   toast("Files loaded", before);
 }
-$("btnLoad").onclick = () => $("fileIn").click();
+// Load: straight from the connected Zomboid folder when there is one (both files, one click), else a file window
+// that opens in Lua\BetterContainers (or wherever these files were last picked), else the plain file input.
+$("btnLoad").onclick = async () => {
+  if ((await ZFolder.status()) !== "none") {
+    const got = await ZFolder.files("BetterContainers", n => /^(CategoryOverrides|CustomCategories)\.ini$/i.test(n));
+    if (got && got.length) { loadFiles(got.map(x => x.file)); return; }
+    if (got) toast("No CategoryOverrides.ini or CustomCategories.ini in Lua\\BetterContainers yet. Pick files instead.");
+  }
+  const files = await ZFolder.pick("BetterContainers", { accept: [".ini", ".txt"], description: "Better Containers files" });
+  if (files === null) $("fileIn").click();
+  else if (files.length) loadFiles(files);
+};
 $("fileIn").addEventListener("change", e => { if (e.target.files.length) loadFiles([...e.target.files]); e.target.value = ""; });
 let dragDepth = 0;
 window.addEventListener("dragenter", e => { if (e.dataTransfer && [...e.dataTransfer.types].includes("Files")) { dragDepth++; $("drop").classList.add("on"); e.preventDefault(); } });
@@ -1054,9 +1134,25 @@ $("btnCopyOv").onclick = () => copyText(overridesIni(), "CategoryOverrides.ini t
 $("btnCopyDef").onclick = () => copyText(defsIni(), "CustomCategories.ini text");
 $("btnSave").onclick = () => {
   $("saveSummary").textContent = overrides.size.toLocaleString() + " item overrides and " + defs.size + " custom categories will be written. " + (changeCount() ? changeCount().toLocaleString() + " changes since " + loaded.label + "." : "No changes since " + loaded.label + ".");
-  $("saveModal").classList.add("on");
+  $("saveModal").classList.add("on"); showSaveDirect();
 };
 $("btnSaveClose").onclick = () => $("saveModal").classList.remove("on");
+// With the Zomboid folder connected: write both files into Lua\BetterContainers directly.
+async function showSaveDirect() {
+  const st = await ZFolder.status();
+  $("btnWrite").hidden = st === "none"; $("btnConnectSave").hidden = !ZFolder.supported || st !== "none";
+}
+$("btnWrite").onclick = async () => {
+  try {
+    await ZFolder.write("BetterContainers", "CategoryOverrides.ini", overridesIni());
+    await ZFolder.write("BetterContainers", "CustomCategories.ini", defsIni());
+    $("zipNote").textContent = "Written to Lua\\BetterContainers. Start the game and your categories load with Better Containers.";
+    loaded = { overrides: new Map(overrides), defs: new Map(defs), label: "your last save to game" };
+    renderStats(); saveDraft(); toast("Saved to the game folder");
+  } catch (err) { $("zipNote").textContent = "Couldn't write the files (" + (err && err.message || err) + "). Download the zip instead."; }
+};
+$("btnConnectSave").onclick = async () => { if (await ZFolder.connect()) { showSaveDirect(); Settings.render(); } };
+document.addEventListener("zfolder", showSaveDirect);
 let downloads = null;
 $("btnZip").onclick = async () => {
   const blob = makeZip([
@@ -1287,7 +1383,7 @@ async function setMods(list) {
   selected.clear();
   refreshAll(); renderModList(); updateModsButton();
 }
-function updateModsButton() { $("btnMods").textContent = MODLIST.length ? "Mods (" + MODLIST.length + ")…" : "Mods…"; }
+function updateModsButton() { $("btnMods").textContent = MODLIST.length ? "Mods (" + MODLIST.length + ")…" : "Mods…"; Settings.render(); }
 
 function wsLink(id) { return id ? ' · <a href="https://steamcommunity.com/sharedfiles/filedetails/?id=' + esc(id) + '" target="_blank" rel="noopener">Workshop ↗</a>' : ""; }
 function renderModList() {
@@ -1412,6 +1508,75 @@ async function startImport() {
 $("importGo").onclick = startImport;
 $("importLink").onkeydown = e => { if (e.key === "Enter") startImport(); };
 
+// ------------------------------------------------------------ profile settings (a page over the editor)
+// Everything that belongs to the profile besides its category choices: server and player name, mods, files in and
+// out, where prices come from, and Stockroom. Opened with the ⚙ button, the profile menu or #settings.
+const Settings = (() => {
+  const el = $("settingsView");
+  const isOpen = () => !el.hidden;
+  async function open(section) {
+    el.hidden = false; document.body.classList.add("setv-on");
+    if (location.hash !== "#settings") history.replaceState(null, "", "#settings");
+    await render();
+    if (section && $(section)) $(section).scrollIntoView({ block: "start", behavior: "smooth" });
+  }
+  function close() {
+    el.hidden = true; document.body.classList.remove("setv-on");
+    if (location.hash === "#settings") history.replaceState(null, "", location.pathname + location.search);
+  }
+  async function render() {
+    renderSummary();
+    if (!isOpen()) return;
+    const p = Account.profile();
+    $("setvTitle").textContent = p ? "Profile settings · " + p.name : "Settings";
+    $("setvSub").textContent = p ? (p.server ? p.server.name + (p.playerName ? " · playing as " + p.playerName : "") : "No server") : "Not signed in: kept in this browser";
+    $("setvProfile").hidden = !p;
+    if (p) {
+      const servers = await Account.servers();
+      const list = servers.slice();
+      if (p.server && !list.some(x => x.id === p.server.id)) list.push(p.server);
+      $("setvServer").innerHTML = '<option value="">No server</option>' + list.map(x => '<option value="' + esc(x.id) + '">' + esc(x.name) + '</option>').join("");
+      if (document.activeElement !== $("setvServer")) $("setvServer").value = p.server ? p.server.id : "";
+      if (document.activeElement !== $("setvPlayer")) $("setvPlayer").value = p.playerName || "";
+      if (document.activeElement !== $("setvName")) $("setvName").value = p.name;
+    }
+    const mods = MODLIST.map(id => MODINFO.get(id)).filter(Boolean);
+    $("setvModList").innerHTML = mods.length ? '<div class="setv-count">' + mods.length.toLocaleString() + " mods</div><ul>" +
+      mods.slice(0, 12).map(m => "<li>" + esc(m.name) + "</li>").join("") + (mods.length > 12 ? '<li class="muted">and ' + (mods.length - 12).toLocaleString() + " more</li>" : "") + "</ul>"
+      : '<div class="muted">Only the base game.</div>';
+    ZFolder.renderBox($("zfBox"));
+    const stock = ServerMenu.has("stockroom");
+    $("setvStock").hidden = !stock;
+    if (stock) $("setvStockTxt").textContent = "Your safehouse inventory for this profile: import your Stockroom saves, see what changed between imports, and set targets.";
+  }
+  // The sidebar's short version, with the way in.
+  function renderSummary() {
+    const p = Account.profile(), lines = [];
+    if (p && p.server) lines.push("<b>" + esc(p.server.name) + "</b>" + (p.playerName ? " · " + esc(p.playerName) : ' · <span class="warn-txt">no player name</span>'));
+    lines.push("Prices: " + esc(Market.current() ? Market.name() : "none"));
+    if (ATM.size) lines.push("ATM sell: " + esc(ATMCalc.sellPercent(ATM_SET, ATM_DEF)) + "%");
+    const names = Market.sellers();
+    if (names.length) lines.push("Sells as: " + esc(names.join(", ")));
+    lines.push(MODLIST.length.toLocaleString() + " mods");
+    $("profSumLines").innerHTML = lines.map(x => "<div>" + x + "</div>").join("");
+  }
+  $("btnSettings").onclick = () => open();
+  $("btnSettings2").onclick = () => open();
+  $("setvBack").onclick = close;
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && isOpen() && !document.querySelector(".modal.on")) close(); });
+  window.addEventListener("hashchange", () => { if (location.hash === "#settings") open(); else if (isOpen()) close(); });
+  $("btnSave2").onclick = () => $("btnSave").click();
+  $("setvDelete").onclick = () => Account.deleteCurrent();
+  $("setvForm").onsubmit = async e => {
+    e.preventDefault();
+    const p = Account.profile(); if (!p) return;
+    const r = await Account.patchSettings({ name: $("setvName").value.trim() || p.name, serverId: $("setvServer").value || null,
+      playerName: $("setvPlayer").value.trim() || null });
+    if (r) { Account.profileSettings(Account.profile()); toast("Profile saved"); }
+  };
+  return { open, close, render, renderSummary, isOpen };
+})();
+
 // ------------------------------------------------------------ server menu (top bar)
 // The profile's server and what the editor offers for it: its services (Stockroom), the marketplace it prices from,
 // the player name. Hidden for profiles without a server.
@@ -1432,7 +1597,7 @@ const ServerMenu = (() => {
     if (sv.services.includes("stockroom")) svc.push(item("Stockroom", "Your safehouse inventory, its changes and targets", { href: "/stockroom" }));
     if (hasFeature("stockroom")) svc.push(item("Reset Stockroom books…", "Put Stockroom's books and magazines back in their default categories", { act: "books" }));
     if (svc.length) h += '<div class="srv-sec"><div class="srv-title">Services</div>' + svc.join("") + '</div>';
-    h += '<div class="srv-sec">' + item(prof.playerName ? "Profile details…" : "Set your player name…", "Server, player name and profile name", { act: "profile" }) + '</div>';
+    h += '<div class="srv-sec">' + item(prof.playerName ? "Profile settings…" : "Set your player name…", "Mods, imports, marketplace prices, Stockroom", { act: "profile" }) + '</div>';
     $("srvPop").innerHTML = h;
   }
   function open(on) {
@@ -1444,7 +1609,7 @@ const ServerMenu = (() => {
     const b = e.target.closest("[data-act]"); if (!b) return;
     open(false);
     if (b.dataset.act === "books") $("stockModal").classList.add("on");
-    if (b.dataset.act === "profile") Account.openProfile(false);
+    if (b.dataset.act === "profile") Settings.open();
   };
   document.addEventListener("click", e => { if (!$("srvMenu").contains(e.target)) open(false); });
   $("srvMenu").addEventListener("keydown", e => { if (e.key === "Escape") { open(false); $("srvBtn").focus(); } });
@@ -1487,8 +1652,10 @@ const Account = (() => {
     cur = { id: set.id, name: set.name, version: set.version, server: set.server || null, playerName: set.playerName || null };
     const entry = sets.find(x => x.id === set.id);
     if (entry) Object.assign(entry, { name: set.name, server: set.server ? { id: set.server.id, name: set.server.name } : null, playerName: set.playerName });
+    cur.marketplaceId = set.marketplaceId || null; cur.sellerNames = set.sellerNames || []; cur.economy = set.economy || null;
+    cur.mods = set.mods || [];
     ServerMenu.update(cur);
-    Market.setProfile({ marketplaceId: cur.server && cur.server.enabled !== false && cur.server.marketplace ? cur.server.marketplace.id : null, playerName: cur.playerName });
+    profileSettings(cur);
     MODLIST = set.mods || [];
     try { await buildCatalog(); } catch (e) { notice("Some of this profile's mods didn't load. Reload the page to try again.", "warn"); }
     updateModsButton();
@@ -1502,6 +1669,25 @@ const Account = (() => {
     status("Saved to your account");
   }
 
+  // The profile's settings into the parts that use them: the marketplace, seller names, own economy settings.
+  function profileSettings(p) {
+    ATM_USER = p.economy ? { ...p.economy } : {}; setEconomy(); showAtmSettings();
+    Market.setProfile({ serverMarketplaceId: p.server && p.server.enabled !== false && p.server.marketplace ? p.server.marketplace.id : null,
+      marketplaceId: p.marketplaceId, playerName: p.playerName, sellerNames: p.sellerNames });
+    Settings.render();
+  }
+  // Saves some of the profile's settings (not its category choices; those save with save()).
+  async function patchSettings(body) {
+    if (!enabled || !cur) return null;
+    const r = await call("PATCH", "/api/sets/" + cur.id + "/settings", body);
+    if (!r.ok) { toast(r.data && r.data.message ? r.data.message : "Couldn't save the profile's settings. Try again."); return null; }
+    Object.assign(cur, { name: r.data.name, server: r.data.server, playerName: r.data.playerName, marketplaceId: r.data.marketplaceId,
+      sellerNames: r.data.sellerNames, economy: r.data.economy });
+    const entry = sets.find(x => x.id === cur.id);
+    if (entry) Object.assign(entry, { name: r.data.name, server: r.data.server ? { id: r.data.server.id, name: r.data.server.name } : null, playerName: r.data.playerName });
+    fillSelect(); ServerMenu.update(cur);
+    return r.data;
+  }
   async function createSet(name, st, extra = {}) {
     const r = await call("POST", "/api/sets", { name, ...st, ...extra });
     if (!r.ok) { alert(r.data && r.data.message ? r.data.message : "Couldn't create the profile."); return null; }
@@ -1579,7 +1765,7 @@ const Account = (() => {
     $("acct").hidden = false;
     AccountMenu.mount($("userMenu"), me.data, {
       items: [
-        { label: "Profile details…", onClick: () => openProfile(false) },
+        { label: "Profile settings…", onClick: () => Settings.open() },
         { label: "Mods and imports…", onClick: () => $("btnMods").click() },
         { label: "Marketplace prices…", onClick: () => Market.focus() },
         { label: "Stockroom", href: "/stockroom", show: () => ServerMenu.has("stockroom") },
@@ -1604,7 +1790,7 @@ const Account = (() => {
       remember(made.id); fillSelect(); status("Saved to your account");
       notice("Signed in as " + esc(me.data.displayName) + ". What's on screen is now saved to your Discord account as <b>My profile</b>, so you can open it on any PC. " +
         '<button id="pickServer">Pick your server and player name</button>', "info");
-      $("pickServer").onclick = () => openProfile(false);
+      $("pickServer").onclick = () => Settings.open();
       return;
     }
 
@@ -1665,6 +1851,17 @@ const Account = (() => {
         (sv.marketplace ? ", prices from " + esc(sv.marketplace.name) : "") + (sv.services.includes("stockroom") ? ", Stockroom" : "") + "." +
         (creating ? " A new profile starts with the server's mods; you can change them afterwards." : "");
     if (creating && !$("profName").dataset.touched) suggestName();
+    if (creating) newProfileDefaults(sv);
+  }
+  // A new profile's prices: the server's marketplace (or another), the names you sell as (your player name to
+  // start), and the ATM sell % (the server's, from its marketplace's settings).
+  function newProfileDefaults(sv) {
+    const list = Market.list(), smId = sv && sv.marketplace ? sv.marketplace.id : null;
+    $("profMarket").innerHTML = (smId ? '<option value="">' + esc(sv.marketplace.name) + " (the server's)</option>" : '<option value="">No prices</option>') +
+      list.filter(m => m.id !== smId).map(m => '<option value="' + esc(m.id) + '">' + esc(m.name) + '</option>').join("");
+    const m = list.find(x => x.id === smId), pct = m && m.economySettings && m.economySettings.SellValuePercent;
+    if (!$("profAtm").dataset.touched) $("profAtm").value = pct != null ? pct : 25;
+    $("profAtmHelp").textContent = pct != null ? "The server's setting is " + pct + "%. Change it only if your server differs." : "Server Economy's default is 25%. Use your server's SellValuePercent.";
   }
   function suggestName() {
     const sv = (servers || []).find(x => x.id === $("profServer").value), pl = $("profPlayer").value.trim();
@@ -1684,7 +1881,8 @@ const Account = (() => {
     delete $("profName").dataset.touched;
     $("profTitle").textContent = isNew ? "New profile" : "Profile details";
     $("profSave").textContent = isNew ? "Create profile" : "Save";
-    $("profCopyRow").hidden = !isNew;
+    $("profCopyRow").hidden = !isNew; $("profNewOnly").hidden = !isNew;
+    if (isNew) { $("profSellers").value = ""; delete $("profSellers").dataset.touched; delete $("profAtm").dataset.touched; }
     $("setDelete").hidden = isNew;
     $("setNew").parentElement.hidden = isNew;
     serverHelp();
@@ -1692,9 +1890,14 @@ const Account = (() => {
     (isNew ? $("profPlayer") : $("profName")).focus();
   }
   $("profServer").onchange = serverHelp;
-  $("profPlayer").oninput = () => { if (creating && !$("profName").dataset.touched) suggestName(); };
+  $("profPlayer").oninput = () => {
+    if (creating && !$("profName").dataset.touched) suggestName();
+    if (creating && !$("profSellers").dataset.touched) $("profSellers").value = $("profPlayer").value.trim();
+  };
+  $("profSellers").oninput = () => { $("profSellers").dataset.touched = "1"; };
+  $("profAtm").oninput = () => { $("profAtm").dataset.touched = "1"; };
   $("profName").oninput = () => { $("profName").dataset.touched = "1"; };
-  $("btnSetMenu").onclick = () => openProfile(false);
+  $("btnSetMenu").onclick = () => Settings.open();
   $("setNew").onclick = () => openProfile(true);
   $("setClose").onclick = () => $("setModal").classList.remove("on");
   $("profForm").onsubmit = async e => {
@@ -1708,7 +1911,14 @@ const Account = (() => {
         blacklist: st.blacklist, ...(serverId ? {} : { mods: st.mods }) };
       const made = await createSet(name, body, { serverId, playerName });
       if (!made) return;
-      await apply(made); $("setModal").classList.remove("on"); toast('Created "' + made.name + '"');
+      // Its price settings: only what differs from the server's goes on the profile.
+      const sv = servers.find(x => x.id === serverId), m = Market.list().find(x => sv && sv.marketplace && x.id === sv.marketplace.id);
+      const serverPct = m && m.economySettings && m.economySettings.SellValuePercent, pct = Number($("profAtm").value);
+      const sellerNames = $("profSellers").value.split(",").map(x => x.trim()).filter(x => x && x !== playerName).slice(0, 10);
+      const settings = { marketplaceId: $("profMarket").value || null, sellerNames,
+        economy: $("profAtm").value !== "" && pct >= 0 && pct !== (serverPct != null ? serverPct : null) ? { SellValuePercent: pct } : null };
+      const r = await call("PATCH", "/api/sets/" + made.id + "/settings", settings);
+      await apply(r.ok ? r.data : made); $("setModal").classList.remove("on"); toast('Created "' + made.name + '"');
       return;
     }
     if (!cur) return;
@@ -1734,7 +1944,8 @@ const Account = (() => {
     if (enabled && cur && !conflict && sig(state()) !== lastSynced) { save(); e.preventDefault(); }
   });
 
-  return { init, scheduleSave, currentId: () => (enabled && cur ? cur.id : null), openProfile,
+  return { init, scheduleSave, currentId: () => (enabled && cur ? cur.id : null), openProfile, patchSettings, profileSettings,
+    profile: () => (enabled ? cur : null), servers: loadServers, deleteCurrent: () => $("setDelete").click(),
     signedIn: () => enabled, isAdmin: () => admin, available: () => !$("userMenu").hidden };
 })();
 
@@ -1742,13 +1953,16 @@ const Account = (() => {
 // Admins add marketplaces; each account picks the one whose prices show (saved to the account when signed in,
 // to this browser otherwise). Prices are the average, lowest and highest listing seen by the hourly market job.
 const Market = (() => {
+  // Where prices come from. Signed in, it's the profile's: its own choice (marketplaceId), else its server's
+  // marketplace. Signed out, this browser's choice. The profile's player name is always one of the seller names.
   const KEY = "bcedit.market.v1", SELLERS_KEY = "bcedit.sellers.v1";
-  // forced: the marketplace of the profile's server, which wins over the user's own choice; player: the profile's
-  // player name, which is always one of the seller names.
-  let markets = [], choice = null, sellers = [], forced = null, player = null;
+  let markets = [], local = null, prof = null, localSellers = [];
   const parseNames = v => [...new Set(String(v).split(",").map(x => x.trim()).filter(Boolean))].slice(0, 10);
-  const eff = () => (forced && markets.some(m => m.id === forced) ? forced : choice);
-  const allSellers = () => parseNames([player, ...sellers].filter(Boolean).join(","));
+  const known = id => (id && markets.some(m => m.id === id) ? id : null);
+  const serverMkt = () => (prof ? known(prof.serverMarketplaceId) : null);
+  const eff = () => (prof ? known(prof.marketplaceId) || serverMkt() : known(local));
+  const sellers = () => (prof ? prof.sellerNames || [] : localSellers);
+  const allSellers = () => parseNames([prof && prof.playerName, ...sellers()].filter(Boolean).join(","));
 
   // What you list right now (by your seller names), to mark items someone else now sells cheaper.
   async function loadMine() {
@@ -1764,23 +1978,17 @@ const Market = (() => {
   }
   async function setSellers(v) {
     const names = parseNames(v);
-    if (names.join(",") === sellers.join(",")) return;
-    sellers = names;
-    if (Account.signedIn()) {
-      const r = await fetch("/api/markets/sellers", { method: "PUT", credentials: "same-origin",
-        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ names }) });
-      if (!r.ok) toast("Couldn't save your seller names. Try again.");
-    } else {
-      try { localStorage.setItem(SELLERS_KEY, JSON.stringify(names)); } catch (e) { /* storage unavailable */ }
-    }
-    await loadMine(); applyFilters();
+    if (names.join(",") === sellers().join(",")) return;
+    if (prof) { prof.sellerNames = names; await Account.patchSettings({ sellerNames: names }); }
+    else { localSellers = names; try { localStorage.setItem(SELLERS_KEY, JSON.stringify(names)); } catch (e) { /* storage unavailable */ } }
+    await loadMine(); applyFilters(); Settings.renderSummary();
   }
 
   function info() {
     const m = markets.find(x => x.id === eff());
     if (!m) { $("marketInfo").textContent = "Pick a marketplace to see average, low and high prices for each item."; return; }
     const when = m.lastSnapshotAt ? new Date(m.lastSnapshotAt).toLocaleString() : "not yet";
-    $("marketInfo").textContent = (PRICES ? PRICES.size.toLocaleString() : "0") + " items priced from every listing seen; last snapshot " + when + ". Now is the cheapest listing at the moment and who sells it. Sort with the column titles.";
+    $("marketInfo").textContent = (PRICES ? PRICES.size.toLocaleString() : "0") + " items priced from every listing seen; last snapshot " + when + ". Now is the cheapest listing at the moment and who sells it.";
   }
 
   async function load() {
@@ -1795,19 +2003,27 @@ const Market = (() => {
     await loadMine();
     if (!PRICES && F.sort && ["avg", "avglow", "low", "high", "now"].includes(F.sort.key)) F.sort = null;
     document.body.classList.toggle("prices-on", !!PRICES);
-    layoutCols(); renderSorters(); applyFilters(); info();
+    layoutCols(); renderSorters(); applyFilters(); info(); Settings.renderSummary();
   }
 
-  async function choose(id) {
-    choice = id || null;
-    if (Account.signedIn()) {
-      const r = await fetch("/api/markets/choice", { method: "PUT", credentials: "same-origin",
-        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ marketplaceId: choice }) });
-      if (!r.ok) toast("Couldn't save your marketplace choice. Try again.");
-    } else {
-      try { choice ? localStorage.setItem(KEY, choice) : localStorage.removeItem(KEY); } catch (e) { /* storage unavailable */ }
-    }
+  async function choose(v) {
+    if (prof) { prof.marketplaceId = v || null; await Account.patchSettings({ marketplaceId: v || null }); }
+    else { local = v || null; try { local ? localStorage.setItem(KEY, local) : localStorage.removeItem(KEY); } catch (e) { /* storage unavailable */ } }
     await load();
+  }
+
+  // The list: with a server marketplace, "" means the server's; otherwise "" is no prices.
+  function showSource() {
+    if (!markets.length) return;
+    const sm = serverMkt(), smName = sm ? markets.find(m => m.id === sm).name : null;
+    $("marketSel").innerHTML = (sm ? '<option value="">' + esc(smName) + " (your server's)</option>" : '<option value="">No prices</option>') +
+      markets.filter(m => m.id !== sm).map(m => '<option value="' + esc(m.id) + '">' + esc(m.name) + '</option>').join("");
+    $("marketSel").value = prof ? (known(prof.marketplaceId) && prof.marketplaceId !== sm ? prof.marketplaceId : "") : (known(local) || "");
+    $("marketFrom").hidden = !sm;
+    $("marketFrom").textContent = sm ? "Your server prices from " + smName + ". Pick another marketplace to use it for this profile instead." : "";
+    $("sellerNames").value = sellers().join(", ");
+    $("sellerHelp").textContent = prof && prof.playerName ? "Your player name (" + prof.playerName + ") always counts. Add other names you sell under, separated by commas." :
+      "The owner name on your listings (several: separate with commas).";
   }
 
   async function init() {
@@ -1818,45 +2034,30 @@ const Market = (() => {
       data = await r.json();
     } catch (e) { return; }
     markets = data.markets;
+    $("setvMarketOff").hidden = !!markets.length;
     if (!markets.length) return;
-    let local = null; try { local = localStorage.getItem(KEY); } catch (e) { /* storage unavailable */ }
-    choice = Account.signedIn() ? data.choice : local;
-    if (Account.signedIn()) sellers = data.sellerNames || [];
-    else { try { const v = JSON.parse(localStorage.getItem(SELLERS_KEY) || "[]"); if (Array.isArray(v)) sellers = parseNames(v.join(",")); } catch (e) { /* storage unavailable */ } }
-    $("sellerNames").value = sellers.join(", ");
+    try { local = localStorage.getItem(KEY); } catch (e) { /* storage unavailable */ }
+    try { const v = JSON.parse(localStorage.getItem(SELLERS_KEY) || "[]"); if (Array.isArray(v)) localSellers = parseNames(v.join(",")); } catch (e) { /* storage unavailable */ }
     $("sellerNames").onchange = () => setSellers($("sellerNames").value);
-    if (choice && !markets.some(m => m.id === choice)) choice = null;
-    $("marketSel").innerHTML = '<option value="">No prices</option>' +
-      markets.map(m => '<option value="' + esc(m.id) + '">' + esc(m.name) + '</option>').join("");
     $("marketSel").onchange = () => choose($("marketSel").value);
     $("marketBox").hidden = false;
     showSource();
     await load();
   }
 
-  // The profile's server decides the marketplace (and its Server Economy settings); its player name is one of
-  // your seller names. Without a server, your own choice applies.
-  function showSource() {
-    const f = forced && markets.find(m => m.id === forced);
-    $("marketSel").value = eff() || "";
-    $("marketSel").disabled = !!f;
-    $("marketFrom").hidden = !f;
-    if (f) $("marketFrom").textContent = "From your profile's server. Profiles without a server can pick any marketplace.";
-    $("sellerHelp").textContent = player ? "Your player name (" + player + ") is always included. Add other names you sell under, separated by commas." :
-      "The owner name on your listings (several: separate with commas).";
-  }
+  // The profile opened (or its settings changed): { serverMarketplaceId, marketplaceId, playerName, sellerNames }.
   async function setProfile(p) {
-    const f = p && p.marketplaceId || null, pl = p && p.playerName || null;
-    if (f === forced && pl === player) return;
-    forced = f; player = pl;
+    const key = x => JSON.stringify(x && [x.serverMarketplaceId, x.marketplaceId, x.playerName, x.sellerNames]);
+    if (key(p) === key(prof)) return;
+    prof = p ? { ...p } : null;
     if (!markets.length) return;
     showSource(); await load();
   }
 
-  return { init, focus: () => { $("marketSel").focus(); $("marketSel").scrollIntoView({ block: "center" }); },
+  return { init, focus: () => { Settings.open("setvMarket"); $("marketSel").focus(); },
     name: () => (markets.find(x => x.id === eff()) || {}).name || "the marketplace",
     current: () => { const m = markets.find(x => x.id === eff()); return m && PRICES ? { id: m.id, name: m.name } : null; },
-    setProfile };
+    list: () => markets, setProfile, sellers: allSellers };
 })();
 
 // ------------------------------------------------------------ item hover card
