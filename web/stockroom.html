@@ -617,7 +617,15 @@ $("page").addEventListener("change", async e => {
 (async () => {
   let me = null;
   try { me = await api("GET", "/api/me"); } catch { /* signed out */ }
-  AccountMenu.mount($("userMenu"), me, { items: [{ label: "Category editor", href: "/" }, { label: "Admin dashboard", href: "/admin", show: !!me && me.role === "admin" }] });
+  AccountMenu.mount($("userMenu"), me, { items: [
+    { label: "Category editor", href: "/" },
+    { label: "Profile settings…", href: "/#settings" },
+    { label: () => (profile && profile.server ? profile.server.name : "Server"), sub: () => (profile && profile.server ? "Server" : "No server for this profile"), items: [
+      { label: "Marketplace", sub: () => { const m = markets.find(x => x.id === mkt()); return m ? "Prices from " + m.name : "No prices yet"; }, href: "/#market" },
+      { label: "Stockroom", sub: "Safehouse inventory, changes and targets", href: "/stockroom", show: () => offered() },
+    ] },
+    { label: "Admin dashboard", href: "/admin", show: !!me && me.role === "admin" },
+  ] });
   if (!me) return message("Sign in to see your stockroom. Use <b>Log in with Discord</b> at the top right.");
   try {
     const m = await api("GET", "/api/markets");
