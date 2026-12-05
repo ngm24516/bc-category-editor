@@ -37,7 +37,7 @@ export function cleanEconomySettings(v) {
 }
 
 // Seller names: trimmed, distinct (case-insensitively), at most 10 of up to 60 characters; null when invalid.
-function cleanNames(v) {
+export function cleanNames(v) {
   if (!Array.isArray(v) || v.length > 10) return null;
   const out = [];
   for (const x of v) {

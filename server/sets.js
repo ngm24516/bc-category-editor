@@ -5,6 +5,8 @@
 //   POST   /api/sets          create one       { name, overrides, definitions, blacklist, mods, serverId?, playerName? }
 //   GET    /api/sets/:id      read one
 //   PUT    /api/sets/:id      replace contents { name?, overrides, definitions, blacklist, mods?, serverId?, playerName?, version }
+//   PATCH  /api/sets/:id/settings   the profile's settings, any of { name, serverId, playerName, marketplaceId,
+//                             sellerNames, economy }; doesn't touch the contents or their version
 //
 // A setup is a profile: one PZ account (playerName) on a game server (serverId, see servers.js), or on none.
 // Creating one on a server without a mod list copies the server's mods; after that the list is the profile's own.
@@ -17,6 +19,7 @@
 import express from "express";
 import { withUser } from "./db.js";
 import { serverMods } from "./servers.js";
+import { cleanEconomySettings, cleanNames } from "./market.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LIMITS = { overrides: 60_000, definitions: 5_000, key: 200, name: 80, blacklist: 500, mods: 500 };
@@ -125,7 +128,8 @@ async function checkServer(db, serverId) {
 
 async function readSet(db, id) {
   const { rows } = await db.query(
-    "SELECT id, name, blacklist, version, created_at, updated_at, server_id, player_name FROM category_sets WHERE id = $1", [id]);
+    `SELECT id, name, blacklist, version, created_at, updated_at, server_id, player_name, marketplace_id, seller_names, economy
+       FROM category_sets WHERE id = $1`, [id]);
   if (!rows[0]) return null;
   const o = await db.query("SELECT item, category FROM overrides WHERE set_id = $1", [id]);
   const d = await db.query("SELECT category_id, display_name FROM custom_categories WHERE set_id = $1", [id]);
@@ -138,6 +142,8 @@ async function readSet(db, id) {
     definitions: Object.fromEntries(d.rows.map(r => [r.category_id, r.display_name])),
     mods: m.rows.map(r => r.mod_id),
     playerName: s.player_name, server: await serverOf(db, s.server_id),
+    // Profile settings: the marketplace chosen (null = the server's), other seller names, own economy settings.
+    marketplaceId: s.marketplace_id, sellerNames: s.seller_names, economy: s.economy,
   };
 }
 
@@ -222,6 +228,57 @@ export function createSetsRouter({ pool, requireUser }) {
     if (result.conflict !== undefined) {
       return res.status(409).json({ error: "version_conflict", message: "This setup was saved somewhere else since you loaded it", currentVersion: result.conflict });
     }
+    res.json(result);
+  }));
+
+  // The profile's settings, without the category contents (so no version check: they can't clash with edits).
+  router.patch("/:id/settings", run(async (req, res) => {
+    const id = idParam(req, res); if (!id) return;
+    const b = req.body;
+    if (!b || typeof b !== "object" || Array.isArray(b)) throw new BadRequest("Expected a JSON body");
+    const set = [], vals = [id];
+    const add = (sql, v) => { vals.push(v); set.push(`${sql} = $${vals.length}`); };
+    if (b.name !== undefined) {
+      if (typeof b.name !== "string" || !b.name.trim() || b.name.trim().length > 80) throw new BadRequest("name must be 1-80 characters");
+      add("name", b.name.trim());
+    }
+    if (b.serverId !== undefined) {
+      if (b.serverId !== null && (typeof b.serverId !== "string" || !UUID.test(b.serverId))) throw new BadRequest("serverId must be a server id or null");
+      add("server_id", b.serverId);
+    }
+    if (b.playerName !== undefined) {
+      if (b.playerName !== null && (typeof b.playerName !== "string" || b.playerName.trim().length > 60 || /[\r\n\0]/.test(b.playerName))) {
+        throw new BadRequest("playerName must be up to 60 characters");
+      }
+      add("player_name", b.playerName === null || !b.playerName.trim() ? null : b.playerName.trim());
+    }
+    if (b.marketplaceId !== undefined) {
+      if (b.marketplaceId !== null && (typeof b.marketplaceId !== "string" || !UUID.test(b.marketplaceId))) {
+        throw new BadRequest("marketplaceId must be a marketplace id or null");
+      }
+      add("marketplace_id", b.marketplaceId);
+    }
+    if (b.sellerNames !== undefined) {
+      const names = cleanNames(b.sellerNames);
+      if (!names) throw new BadRequest("sellerNames must be a list of up to 10 names (each up to 60 characters)");
+      add("seller_names", names);
+    }
+    if (b.economy !== undefined) {
+      const e = cleanEconomySettings(b.economy);
+      if (e === undefined) throw new BadRequest("economy must be { SettingName: number, ... } with Server Economy setting names, or null");
+      add("economy", e === null ? null : JSON.stringify(e));
+    }
+    if (!set.length) throw new BadRequest("Send any of name, serverId, playerName, marketplaceId, sellerNames, economy");
+    const result = await withUser(pool, req.user.id, async db => {
+      if (b.serverId) await checkServer(db, b.serverId);
+      if (b.marketplaceId) {
+        const ok = await db.query("SELECT 1 FROM marketplaces WHERE id = $1 AND enabled", [b.marketplaceId]);
+        if (!ok.rowCount) throw new BadRequest("No such marketplace");
+      }
+      const upd = await db.query(`UPDATE category_sets SET ${set.join(", ")} WHERE id = $1`, vals);
+      return upd.rowCount ? readSet(db, id) : null;
+    });
+    if (!result) return res.status(404).json({ error: "not_found" });
     res.json(result);
   }));
 

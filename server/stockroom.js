@@ -27,7 +27,9 @@ const text = (v, max, what) => {
 // One character from the request, cleaned; throws Invalid with a message for the user.
 export function cleanCharacter(c) {
   if (!c || typeof c !== "object") throw new Invalid("Each character must be an object");
-  const identity = text(c.identity, 300, "identity");
+  // "host:port:server name|world|character": the server's display name can change between saves ("OneLife",
+  // "One/Life"), so only host:port is kept, and the same character stays one character (migration 017).
+  const identity = text(c.identity, 300, "identity").replace(/^([^:|]+:[0-9]+):[^|]*/, "$1");
   const label = text(c.label, 200, "label");
   const sequence = Number.isSafeInteger(c.sequence) && c.sequence >= 0 ? c.sequence : 0;
   if (!c.items || typeof c.items !== "object" || Array.isArray(c.items)) throw new Invalid("items must be an object of item counts");

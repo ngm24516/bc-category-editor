@@ -14,6 +14,7 @@
 <script src="atm.js"></script>
 <script src="item-card.js"></script>
 <script src="price-history.js"></script>
+<script src="zomboid-folder.js"></script>
 </head>
 <body class="admin stockroom">
 <header>
@@ -44,14 +45,16 @@ const FT = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_.-]+$/;
 const FOLDER = "%USERPROFILE%\\Zomboid\\Lua\\Stockroom";
 
 const SET_KEY = "bcedit.set.v1";
-let profiles = [], profile = null, tab = "inventory", targets = [], history = null, cmp = { from: null, to: null };
+let profiles = [], profile = null, tab = "targets", targets = [], history = null, cmp = { from: null, to: null };
 let chars = [], cur = null, markets = [], choice = null, PRICES = null, LOOK = { items: {}, iconSets: {}, atm: {}, raw: {}, def: {}, cond: new Set(), shop: {}, bm: {} };
 // Server Economy's prices: the chosen marketplace's server settings (set by an admin), overridden by any the user
 // pasted in the editor's Server settings (shared), else the mod's defaults.
-let ATM_USER = ATMCalc.load(), ATM_SET = { ...ATM_USER };
+let ATM_USER = {}, ATM_SET = {};
 // The profile's server's marketplace wins over the user's own choice.
 const serverMarket = () => (profile && profile.server && profile.server.marketplace && markets.some(m => m.id === profile.server.marketplace.id) ? profile.server.marketplace.id : null);
-const mkt = () => serverMarket() || choice;
+const knownMkt = id => (id && markets.some(m => m.id === id) ? id : null);
+// The profile's own choice, else its server's marketplace.
+const mkt = () => (profile ? knownMkt(profile.marketplaceId) || serverMarket() : knownMkt(choice));
 const marketSettings = () => (markets.find(x => x.id === mkt()) || {}).economySettings || {};
 const setEconomy = () => { ATM_SET = { ...marketSettings(), ...ATM_USER }; };
 const atmRaw = ft => LOOK.raw[ft] || [LOOK.atm[ft], ""];   // versions before format 4 have only the value
@@ -80,7 +83,7 @@ function icon(ft, size = 28) {
 // ---- loading
 // MINE: what you list on the marketplace (by the seller names set in the editor): fullType -> [price, qty, owner, shop].
 let MINE = new Map(), sellers = [];
-const allSellers = () => [...new Set([profile && profile.playerName, ...sellers].filter(Boolean))];
+const allSellers = () => [...new Set([profile && profile.playerName, ...(profile ? profile.sellerNames || [] : sellers)].filter(Boolean))];
 const undercut = ft => { const m = MINE.get(ft), p = PRICES && PRICES.get(ft); return !!(m && p && p[4] != null && p[4] < m[0]); };
 async function loadPrices() {
   PRICES = null; MINE = new Map();
@@ -130,6 +133,7 @@ async function loadProfile(id) {
   const pick = profiles.find(x => x.id === want) || profiles[0];
   profile = pick ? await api("GET", `/api/sets/${encodeURIComponent(pick.id)}`) : null;
   if (profile) { try { localStorage.setItem(SET_KEY, profile.id); } catch { /* storage unavailable */ } }
+  ATM_USER = profile && profile.economy ? { ...profile.economy } : {};
   $("profBox").hidden = profiles.length < 1;
   $("prof").innerHTML = profiles.map(x => `<option value="${esc(x.id)}">${esc(x.name)}${x.server && !x.name.toLowerCase().includes(x.server.name.toLowerCase()) ? " · " + esc(x.server.name) : ""}</option>`).join("");
   if (profile) $("prof").value = profile.id;
@@ -193,26 +197,22 @@ const fmtVal = (t, v) => (t.kind === "value" ? "$" + money(Math.round(v)) : Math
 function renderTargets(c) {
   const prog = targetProgress(c), met = prog.filter(x => x.pct >= 100).length;
   const avg = prog.length ? prog.reduce((a, x) => a + x.pct, 0) / prog.length : 0;
-  const cats = [...new Set(Object.keys(c ? c.items : {}).map(catOf))].sort();
-  const itemOpts = Object.keys(c ? c.items : {}).map(ft => `<option value="${esc((LOOK.items[ft] && LOOK.items[ft].name) || ft)} · ${esc(ft)}"></option>`).join("");
   const toBuy = prog.reduce((a, x) => a + (x.cost || 0), 0);
   return `
     <section class="sr-tg-top">
       <div class="panel sr-tg-sum">${ring(avg, 132, "of the way")}
         <div><div class="sr-big">${met.toLocaleString()} <span>of ${prog.length.toLocaleString()} targets met</span></div>
           <p class="muted-note">The ring is the average progress over all targets.${toBuy ? ` Buying what's missing for your item targets would cost about <b>$${money(Math.round(toBuy))}</b> at average daily lows.` : ""}</p></div></div>
-      <form class="panel sr-tg-add" id="tgForm" autocomplete="off">
-        <h3>Add a target</h3>
-        <div class="sr-tg-fields">
-          <label>Kind <select id="tgKind"><option value="item">Item: how many to keep</option><option value="category">Category: how many items</option><option value="value">Value: market value to reach</option></select></label>
-          <label id="tgItemBox">Item <input type="text" id="tgItem" list="tgItems" placeholder="Search your items, or type a type like Base.Axe"><datalist id="tgItems">${itemOpts}</datalist></label>
-          <label id="tgCatBox" hidden>Category <select id="tgCat">${cats.map(x => `<option>${esc(x)}</option>`).join("")}</select></label>
-          <label id="tgValBox" hidden>Of <select id="tgValCat"><option value="">Everything</option>${cats.map(x => `<option>${esc(x)}</option>`).join("")}</select></label>
-          <label>Target <input id="tgNum" type="number" min="1" step="1" required placeholder="e.g. 200"></label>
-          <button class="primary">Add</button>
+      <div class="panel sr-tg-add">
+        <h3>Add targets</h3>
+        <p class="muted-note">Pick items or categories, several at a time, and give them a target.</p>
+        <div class="sr-tg-launch">
+          <button class="primary" data-pick="item"><b>Items</b><small>How many of each to keep</small></button>
+          <button data-pick="category"><b>Categories</b><small>How many items in each</small></button>
+          <button data-pick="value"><b>Value</b><small>Market value to reach</small></button>
         </div>
-        <p class="muted-note" id="tgNote">Categories are the game's item categories. Values use the average daily low on ${esc((markets.find(x => x.id === mkt()) || {}).name || "the marketplace")}.</p>
-      </form>
+        <p class="muted-note">Categories are the game's item categories. Values use the average daily low on ${esc((markets.find(x => x.id === mkt()) || {}).name || "the marketplace")}.</p>
+      </div>
     </section>
     <section class="panel">
       <h2>Targets <span class="n">${prog.length}</span></h2>
@@ -285,15 +285,15 @@ function render() {
   if (!c) { $("page").innerHTML = empty(); return; }
   const prog = targetProgress(c), byItem = new Map(prog.filter(x => x.t.kind === "item").map(x => [x.t.key, x]));
   const tabs = `<nav class="sr-tabs" role="tablist">
-      <button role="tab" data-tab="inventory" aria-selected="${tab === "inventory"}">Inventory</button>
-      <button role="tab" data-tab="changes" aria-selected="${tab === "changes"}">Changes${history && history.changes && history.changes.items.length ? ` <span class="n">${history.changes.items.length}</span>` : ""}</button>
       <button role="tab" data-tab="targets" aria-selected="${tab === "targets"}">Targets${prog.length ? ` <span class="n">${prog.filter(x => x.pct >= 100).length}/${prog.length}</span>` : ""}</button>
+      <button role="tab" data-tab="changes" aria-selected="${tab === "changes"}">Changes${history && history.changes && history.changes.items.length ? ` <span class="n">${history.changes.items.length}</span>` : ""}</button>
+      <button role="tab" data-tab="inventory" aria-selected="${tab === "inventory"}">Inventory</button>
     </nav>`;
   const meta = `<section class="sr-meta">
       <div><b>${esc(c.label)}</b><span class="muted-note"> · ${profile ? esc(profile.name) + " · " : ""}save #${esc(c.sequence)} · imported ${esc(new Date(c.importedAt).toLocaleString())}${c.imports ? ` · ${c.imports} import${c.imports === 1 ? "" : "s"} kept` : ""}</span></div>
       <div class="muted-note">${(c.houses || []).map(h => `${esc(h.name)} (${h.containers} containers)`).join(" · ") || "No safehouse snapshot in this save"}</div>
     </section>`;
-  if (tab === "targets") { $("page").innerHTML = meta + tabs + renderTargets(c); syncTargetForm(); return; }
+  if (tab === "targets") { $("page").innerHTML = meta + tabs + renderTargets(c); return; }
   if (tab === "changes") { $("page").innerHTML = meta + tabs + renderChanges(c); return; }
 
   const rows = Object.entries(c.items).map(([ft, n]) => {
@@ -337,12 +337,10 @@ function render() {
       <h2>Inventory <span class="n">${shown.length.toLocaleString()}</span>
         <span class="spacer"></span>
         <input type="search" id="q" placeholder="Search your stockroom" value="${esc(q)}" aria-label="Search your stockroom">
-        ${hasAtm ? `<label class="sr-market" title="Server Economy's ATM pays each item's value × this percent (your server's SellValuePercent) × its category percents. Set all of your server's ATM settings in the editor: ATM sell % › Server settings.">ATM sell % <input type="number" id="atmPct" min="0" max="10000" step="1" value="${esc(atmPct())}"></label>` : ""}
-        ${serverMarket() ? `<span class="sr-market" title="Your profile's server prices from this marketplace">Prices from <b>${esc(m ? m.name : "")}</b></span>`
-          : `<label class="sr-market">Prices from <select id="market"><option value="">No prices</option>${markets.map(x => `<option value="${esc(x.id)}"${x.id === choice ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>`}
+        <span class="sr-market">${m ? `Prices from <b>${esc(m.name)}</b>` : "No prices"}${hasAtm ? ` · ATM ${esc(atmPct())}%` : ""} · <a href="/#settings" title="Prices from, ATM sell % and the names you sell as are profile settings">Profile settings</a></span>
         <button id="forget" title="Remove this character's inventory from your account">Forget this character</button>
       </h2>
-      ${!PRICES ? `<p class="notice info show sr-note">${markets.length ? "Choose a marketplace under <b>Prices from</b> to see what each item is worth." : "No marketplace has been added yet, so there are no prices to show."}</p>` : ""}
+      ${!PRICES ? `<p class="notice info show sr-note">${markets.length ? "Choose where prices come from in <a href=\"/#settings\">Profile settings</a> to see what each item is worth." : "No marketplace has been added yet, so there are no prices to show."}</p>` : ""}
       <div class="sr-table"><table class="grid"><thead><tr><th></th>${th("name", "Item")}${th("n", "Qty", "num")}${hasAtm ? th("atm", "ATM", "num") : ""}${th("avg", "Avg", "num")}${th("avglow", "Avg low", "num")}${th("low", "Low", "num")}${th("high", "High", "num")}${th("now", "Now", "num")}${th("value", "Value", "num")}${targets.some(t => t.kind === "item") ? th("target", "Target", "num") : ""}</tr></thead><tbody>
       ${shown.slice(0, LIMIT).map(r => `<tr${undercut(r.ft) ? ` class="undercut" title="Someone else now lists this cheaper than you: ${esc(money(r.p[4]))} vs your ${esc(money(MINE.get(r.ft)[0]))}"` : ""}><td>${icon(r.ft)}</td>
         <td class="sr-item" data-ft="${esc(r.ft)}"><span class="nm1">${esc(r.name)}</span><span class="sub mono">${esc(r.ft)}${r.known ? "" : " · not in the catalog"}</span></td>
@@ -426,11 +424,6 @@ async function importFiles(files) {
 }
 
 // ---- targets
-function syncTargetForm() {
-  const k = $("tgKind") && $("tgKind").value; if (!k) return;
-  $("tgItemBox").hidden = k !== "item"; $("tgCatBox").hidden = k !== "category"; $("tgValBox").hidden = k !== "value";
-  $("tgNum").placeholder = k === "value" ? "e.g. 500000" : k === "category" ? "e.g. 1000" : "e.g. 200";
-}
 async function saveTargets(next, msg) {
   try {
     targets = (await api("PUT", "/api/stockroom/targets", { set: profile.id, targets: next.map(t => ({ kind: t.kind, key: t.key ?? null, target: t.target })) })).targets;
@@ -441,30 +434,154 @@ async function saveTargets(next, msg) {
 }
 const tKey = t => `${t.kind}|${t.key ?? ""}`;
 
+// ---- the target picker: several items or categories at once
+// Items: search, narrow by category, tick as many as you like (or all shown); categories: tick them; value: the
+// whole stockroom and/or categories. One target number for everything ticked; "set to what you have now + N" too.
+const Picker = (() => {
+  let box = null, st = null;
+  const nameOf = ft => (LOOK.items[ft] && LOOK.items[ft].name) || ft;
+  function el() {
+    if (box) return box;
+    box = document.createElement("div");
+    box.className = "modal pk-modal";
+    box.innerHTML = `<form class="box" role="dialog" aria-modal="true" aria-labelledby="pkTitle" autocomplete="off">
+      <div class="pk-head"><h2 id="pkTitle"></h2><div class="pk-modes" role="tablist">
+        <button type="button" data-mode="item">Items</button><button type="button" data-mode="category">Categories</button><button type="button" data-mode="value">Value</button></div>
+        <button type="button" class="pk-x" aria-label="Close">✕</button></div>
+      <div class="pk-tools"><input type="search" id="pkQ" placeholder="Search names or types, e.g. 9mm or Base.Nails"><label class="pk-own"><input type="checkbox" id="pkOwned" checked> Only what's in my stockroom</label></div>
+      <div class="pk-chips" id="pkChips"></div>
+      <div class="pk-list" id="pkList"></div>
+      <div class="pk-foot">
+        <span id="pkSel"></span><span class="spacer"></span>
+        <label class="pk-how"><select id="pkHow"><option value="set">Target for each</option><option value="plus">What I have now +</option></select></label>
+        <input type="number" id="pkNum" min="1" step="1" required>
+        <button type="button" id="pkCancel">Cancel</button><button class="primary" id="pkAdd">Add targets</button>
+      </div></form>`;
+    document.body.appendChild(box);
+    const f = box.querySelector("form");
+    f.onsubmit = e => { e.preventDefault(); add(); };
+    box.querySelector(".pk-x").onclick = box.querySelector("#pkCancel").onclick = close;
+    box.addEventListener("mousedown", e => { if (e.target === box) close(); });
+    box.querySelector(".pk-modes").onclick = e => { const b = e.target.closest("[data-mode]"); if (b) { st.mode = b.dataset.mode; st.sel = new Set(); draw(); } };
+    box.querySelector("#pkQ").oninput = e => { st.q = e.target.value; drawList(); };
+    box.querySelector("#pkOwned").onchange = e => { st.owned = e.target.checked; drawList(); };
+    box.querySelector("#pkHow").onchange = e => { st.how = e.target.value; drawFoot(); };
+    box.querySelector("#pkChips").onclick = e => {
+      const b = e.target.closest("[data-cat]"); if (!b) return;
+      if (b.dataset.cat === "*") st.cats.clear(); else st.cats.has(b.dataset.cat) ? st.cats.delete(b.dataset.cat) : st.cats.add(b.dataset.cat);
+      draw();
+    };
+    box.querySelector("#pkList").addEventListener("change", e => {
+      const cb = e.target.closest("input[data-k]"); if (!cb) return;
+      if (cb.dataset.k === "*") { for (const k of shown()) cb.checked ? st.sel.add(k) : st.sel.delete(k); drawList(); }
+      else { cb.checked ? st.sel.add(cb.dataset.k) : st.sel.delete(cb.dataset.k); drawFoot(); syncAll(); }
+    });
+    document.addEventListener("keydown", e => { if (e.key === "Escape" && box.classList.contains("on")) close(); });
+    return box;
+  }
+  const c = () => chars.find(x => x.id === cur);
+  const have = () => (c() ? c().items : {});
+  // Items to choose from: the stockroom's, plus ones already targeted, plus a typed full type.
+  function itemKeys() {
+    const keys = new Set([...Object.keys(have()), ...(st.owned ? [] : Object.keys(LOOK.items).filter(k => LOOK.items[k])),
+      ...targets.filter(t => t.kind === "item").map(t => t.key)]);
+    const typed = st.q.trim();
+    if (/^[A-Za-z0-9_-]+\.[A-Za-z0-9_.-]+$/.test(typed)) keys.add(typed);
+    return [...keys];
+  }
+  const catsOfStock = () => {
+    const m = new Map();
+    for (const [ft, n] of Object.entries(have())) { const k = catOf(ft), x = m.get(k) || { kinds: 0, qty: 0, value: 0 }; x.kinds++; x.qty += n; const u = unitValue(ft); if (u != null) x.value += u * n; m.set(k, x); }
+    return m;
+  };
+  function shown() {
+    const q = st.q.trim().toLowerCase();
+    if (st.mode === "item") {
+      return itemKeys().filter(ft => (!st.cats.size || st.cats.has(catOf(ft))) && (!q || nameOf(ft).toLowerCase().includes(q) || ft.toLowerCase().includes(q)))
+        .sort((a, b) => (have()[b] || 0) - (have()[a] || 0) || nameOf(a).localeCompare(nameOf(b)));
+    }
+    const cats = [...catsOfStock().keys()].filter(k => !q || k.toLowerCase().includes(q)).sort();
+    return st.mode === "value" ? ["*all*", ...cats] : cats;
+  }
+  const tgOf = (kind, key) => targets.find(t => t.kind === kind && (t.key ?? null) === key);
+  function draw() {
+    const b = el();
+    b.querySelector("#pkTitle").textContent = { item: "Item targets", category: "Category targets", value: "Value goals" }[st.mode];
+    for (const x of b.querySelectorAll(".pk-modes button")) x.setAttribute("aria-selected", x.dataset.mode === st.mode);
+    b.querySelector(".pk-own").hidden = st.mode !== "item";
+    b.querySelector("#pkQ").placeholder = st.mode === "item" ? "Search, or type a full type like Base.Nails" : "Search categories";
+    const cats = [...catsOfStock().entries()].sort((a, z) => z[1].qty - a[1].qty);
+    b.querySelector("#pkChips").hidden = st.mode !== "item";
+    b.querySelector("#pkChips").innerHTML = `<button type="button" data-cat="*" class="${st.cats.size ? "" : "on"}">All categories</button>` +
+      cats.map(([k, x]) => `<button type="button" data-cat="${esc(k)}" class="${st.cats.has(k) ? "on" : ""}">${esc(k)} <small>${x.kinds}</small></button>`).join("");
+    b.querySelector("#pkHow").parentElement.hidden = st.mode === "value";
+    if (st.mode === "value") st.how = "set";
+    drawList();
+  }
+  function drawList() {
+    const list = shown(), LIMIT = 400, cs = catsOfStock(), vName = (markets.find(x => x.id === mkt()) || {}).name;
+    const row = (k, main, sub, right, extra = "") => `<label class="pk-row${st.sel.has(k) ? " on" : ""}"><input type="checkbox" data-k="${esc(k)}"${st.sel.has(k) ? " checked" : ""}>${extra}
+      <span class="pk-main"><b>${main}</b><small>${sub}</small></span><span class="pk-right">${right}</span></label>`;
+    let h = list.length ? `<label class="pk-row pk-all"><input type="checkbox" data-k="*"${list.length && list.every(k => st.sel.has(k)) ? " checked" : ""}><span class="pk-main"><b>Select all ${list.length > LIMIT ? "" : list.length.toLocaleString() + " "}shown</b></span></label>` : "";
+    h += list.slice(0, LIMIT).map(k => {
+      if (st.mode === "item") {
+        const t = tgOf("item", k), n = have()[k] || 0;
+        return row(k, esc(nameOf(k)), `${esc(k)} · ${esc(catOf(k))}`, `${n ? n.toLocaleString() + " in stock" : '<span class="muted">none</span>'}${t ? `<em>target ${t.target.toLocaleString()}</em>` : ""}`, icon(k, 28));
+      }
+      if (k === "*all*") { const t = tgOf("value", null); let v = 0; for (const x of cs.values()) v += x.value; return row(k, "The whole stockroom", vName ? `at average daily lows on ${esc(vName)}` : "no prices yet", `$${money(Math.round(v))}${t ? `<em>goal $${money(t.target)}</em>` : ""}`); }
+      const x = cs.get(k), t = tgOf(st.mode, k);
+      return row(k, esc(k), `${x.kinds} item type${x.kinds === 1 ? "" : "s"}`, st.mode === "value" ? `$${money(Math.round(x.value))}${t ? `<em>goal $${money(t.target)}</em>` : ""}` : `${x.qty.toLocaleString()} items${t ? `<em>target ${t.target.toLocaleString()}</em>` : ""}`);
+    }).join("");
+    if (list.length > LIMIT) h += `<div class="muted pk-more">Showing ${LIMIT} of ${list.length.toLocaleString()}. Search or pick a category to narrow it down.</div>`;
+    if (!list.length) h = `<div class="muted pk-more">${st.mode === "item" && st.q ? "Nothing matches. Type an item's full type (like Base.Axe) to add it anyway." : "Nothing to pick yet. Import your Stockroom first."}</div>`;
+    el().querySelector("#pkList").innerHTML = h;
+    drawFoot();
+  }
+  function syncAll() { const a = el().querySelector('input[data-k="*"]'); if (a) a.checked = shown().every(k => st.sel.has(k)); }
+  function drawFoot() {
+    const n = st.sel.size, b = el();
+    b.querySelector("#pkSel").textContent = n ? `${n.toLocaleString()} selected` : "Tick what to add";
+    b.querySelector("#pkNum").placeholder = st.mode === "value" ? "e.g. 500000" : st.how === "plus" ? "e.g. 50" : st.mode === "category" ? "e.g. 1000" : "e.g. 200";
+    b.querySelector("#pkAdd").disabled = !n;
+    b.querySelector("#pkAdd").textContent = n > 1 ? `Add ${n} targets` : "Add target";
+  }
+  async function add() {
+    const num = Number(el().querySelector("#pkNum").value);
+    if (!(num > 0) || !st.sel.size) return;
+    const cs = catsOfStock();
+    const want = [...st.sel].map(k => {
+      const key = k === "*all*" ? null : k;
+      const now = st.mode === "item" ? have()[k] || 0 : st.mode === "category" ? (cs.get(k) || { qty: 0 }).qty : 0;
+      return { kind: st.mode, key, target: st.how === "plus" ? now + num : num };
+    });
+    const keys = new Set(want.map(tKey));
+    close();
+    await saveTargets(targets.filter(t => !keys.has(tKey(t))).concat(want), want.length > 1 ? `Added ${want.length} targets` : "Target saved");
+  }
+  function open(mode) { st = { mode, q: "", cats: new Set(), sel: new Set(), owned: true, how: "set" }; el().classList.add("on"); el().querySelector("#pkQ").value = ""; el().querySelector("#pkOwned").checked = true; el().querySelector("#pkHow").value = "set"; el().querySelector("#pkNum").value = ""; draw(); el().querySelector("#pkQ").focus(); }
+  function close() { if (box) box.classList.remove("on"); }
+  return { open };
+})();
+
 // ---- events
-$("btnImport").onclick = () => $("fileIn").click();
+// Stockroom saves live in %USERPROFILE%\Zomboid\Lua\Stockroom. With the Zomboid folder connected (on the
+// editor's Profile settings), the file window opens right there; otherwise it's the browser's own file input.
+async function pickImport() {
+  const f = window.ZFolder ? await ZFolder.pick("Stockroom", { accept: [".txt"], multiple: true, description: "Stockroom saves" }) : null;
+  if (f === null) return $("fileIn").click();
+  if (f.length) importFiles(f);
+}
+$("btnImport").onclick = pickImport;
 $("fileIn").addEventListener("change", e => { const f = [...e.target.files]; e.target.value = ""; if (f.length) importFiles(f); });
 $("who").onchange = async () => { cur = $("who").value; cmp = { from: null, to: null }; await loadLookup(); await loadHistory(); render(); };
 $("prof").onchange = async () => {
   await loadProfile($("prof").value); cmp = { from: null, to: null };
   await Promise.all([loadPrices(), loadTargets()]); await loadChars(); render();
 };
-$("page").addEventListener("submit", async e => {
-  if (e.target.id !== "tgForm") return;
-  e.preventDefault();
-  const kind = $("tgKind").value, target = Number($("tgNum").value);
-  let key = null;
-  if (kind === "item") {
-    const v = $("tgItem").value.trim(), m = v.match(/([A-Za-z0-9_-]+\.[A-Za-z0-9_.-]+)\s*$/);
-    key = m ? m[1] : null;
-    if (!key) { $("tgNote").textContent = "Pick an item from the list, or type its type like Base.Axe."; return; }
-  } else if (kind === "category") key = $("tgCat").value;
-  else key = $("tgValCat").value || null;
-  if (!(target > 0)) return;
-  const next = targets.filter(t => tKey(t) !== `${kind}|${key ?? ""}`).concat([{ kind, key, target }]);
-  await saveTargets(next, "Target saved");
-});
+
 $("page").addEventListener("click", async e => {
+  const pk = e.target.closest("[data-pick]");
+  if (pk) return Picker.open(pk.dataset.pick);
   const tb = e.target.closest("[data-tab]");
   if (tb) { tab = tb.dataset.tab; return render(); }
   const del = e.target.closest("[data-tgdel]");
@@ -472,7 +589,7 @@ $("page").addEventListener("click", async e => {
   const s = e.target.closest("[data-sort]");
   if (s) { const k = s.dataset.sort; sort = sort.key === k ? { key: k, dir: -sort.dir } : { key: k, dir: k === "name" ? 1 : -1 }; return render(); }
   if (e.target.closest("[data-copy]")) return copyText(FOLDER);
-  if (e.target.closest("[data-import]")) return $("fileIn").click();
+  if (e.target.closest("[data-import]")) return pickImport();
   const f = e.target.closest("#forget");
   if (f) {
     const c = chars.find(x => x.id === cur); if (!c) return;
@@ -487,7 +604,6 @@ $("page").addEventListener("input", e => {
   render(); const n = $("q"); n.focus(); n.setSelectionRange(pos, pos);
 });
 $("page").addEventListener("change", async e => {
-  if (e.target.id === "tgKind") return syncTargetForm();
   if (e.target.dataset.tgset) {
     const v = Number(e.target.value); if (!(v > 0)) return;
     return saveTargets(targets.map(t => (tKey(t) === e.target.dataset.tgset ? { ...t, target: v } : t)), "Target updated");
@@ -496,16 +612,6 @@ $("page").addEventListener("change", async e => {
     cmp = { from: $("cmpFrom").value, to: $("cmpTo").value };
     await loadHistory(); return render();
   }
-  if (e.target.id === "atmPct") {
-    const v = Number(e.target.value);
-    if (!(e.target.value !== "" && v >= 0 && v <= 10000)) return;
-    ATM_USER = { ...ATM_USER, SellValuePercent: v }; ATMCalc.save(ATM_USER); setEconomy();
-    return render();
-  }
-  if (e.target.id !== "market") return;
-  choice = e.target.value || null; setEconomy();
-  try { await api("PUT", "/api/markets/choice", { marketplaceId: choice }); } catch (err) { toast(err.message); }
-  await loadPrices(); render();
 });
 
 (async () => {
