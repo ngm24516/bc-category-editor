@@ -21,15 +21,19 @@
   <div class="stats" id="stats"></div>
   <div class="spacer"></div>
   <div class="acct" id="acct" hidden>
-    <label class="muted" for="setSel" style="font-size:12px">Setup</label>
-    <select id="setSel" title="Your saved setups"></select>
-    <button id="btnSetMenu" title="New, rename or delete setups" aria-label="Manage setups">⋯</button>
+    <div class="srvmenu" id="srvMenu" hidden>
+      <button id="srvBtn" aria-haspopup="menu" aria-expanded="false" title="Your profile's server and its services"><span class="srv-dot" aria-hidden="true"></span><span id="srvName"></span><span aria-hidden="true">▾</span></button>
+      <div class="srv-pop" id="srvPop" role="menu" hidden></div>
+    </div>
+    <label class="muted" for="setSel" style="font-size:12px">Profile</label>
+    <select id="setSel" title="Your profiles: one per PZ account on a server"></select>
+    <button id="btnSetMenu" title="New profile, profile details, delete" aria-label="Manage profiles">⋯</button>
     <span class="sync" id="syncTxt" role="status"></span>
   </div>
   <div class="files">
     <input type="file" id="fileIn" accept=".ini,.txt" multiple hidden>
     <button id="btnMods">Mods…</button>
-    <button id="btnStock" hidden title="Shown when a mod in this setup includes Stockroom">Stockroom books…</button>
+    <button id="btnStock" hidden title="Shown when a mod in this profile includes Stockroom">Stockroom books…</button>
     <button id="btnLoad">Load .ini files…</button>
     <button id="btnSave" class="primary">Save to game…</button>
   </div>
@@ -76,10 +80,11 @@
     <div id="marketBox" hidden>
       <label for="marketSel">Prices from</label>
       <select id="marketSel"><option value="">No prices</option></select>
+      <div class="help" id="marketFrom" style="margin-top:4px" hidden></div>
       <div class="help" id="marketInfo" style="margin-top:4px"></div>
       <label for="sellerNames" style="margin-top:8px">You sell as</label>
       <input type="text" id="sellerNames" placeholder="Your name on the marketplace" autocomplete="off" spellcheck="false">
-      <div class="help" style="margin-top:4px">The owner name on your listings (several: separate with commas). Items you list that someone else now sells cheaper get an orange outline; <b>Undercut</b> under Show lists them.</div>
+      <div class="help" style="margin-top:4px"><span id="sellerHelp">The owner name on your listings (several: separate with commas).</span> Items you list that someone else now sells cheaper get an orange outline; <b>Undercut</b> under Show lists them.</div>
     </div>
     <div id="atmBox" hidden>
       <label for="atmPct">ATM sell %</label>
@@ -215,15 +220,26 @@
 </div>
 
 <div class="modal" id="setModal">
-  <div class="box" style="max-width:420px">
-    <h2>Your setups</h2>
-    <p class="muted" style="margin:0;font-size:13px">Each setup is a separate set of category choices saved to your Discord account, for example one per server.</p>
-    <div class="acts" style="justify-content:flex-start;flex-wrap:wrap">
-      <button id="setNew" class="primary">New setup from current edits…</button>
-      <button id="setRename">Rename…</button>
-      <button id="setDelete">Delete…</button>
-    </div>
-    <div class="acts"><button id="setClose">Close</button></div>
+  <div class="box prof-box">
+    <h2 id="profTitle">Profile</h2>
+    <p class="muted" style="margin:0;font-size:13px">A profile is one of your Project Zomboid accounts on a server: its mods, category choices and Stockroom, saved to your Discord account.</p>
+    <form id="profForm" class="prof-form" autocomplete="off">
+      <label for="profServer">Server</label>
+      <select id="profServer"></select>
+      <div class="help" id="profServerHelp"></div>
+      <label for="profPlayer">Player name</label>
+      <input type="text" id="profPlayer" maxlength="60" placeholder="Your name in the game, e.g. Nate">
+      <label for="profName">Profile name</label>
+      <input type="text" id="profName" maxlength="80" placeholder="e.g. Nate on OneLife">
+      <label class="chk" id="profCopyRow"><input type="checkbox" id="profCopy" checked> Start with the category choices on screen</label>
+      <div class="acts">
+        <button type="button" id="setDelete" class="danger">Delete profile…</button>
+        <span class="spacer"></span>
+        <button type="button" id="setClose">Cancel</button>
+        <button type="submit" id="profSave" class="primary">Save</button>
+      </div>
+    </form>
+    <div class="prof-foot"><button type="button" id="setNew">+ New profile…</button></div>
   </div>
 </div>
 
@@ -1258,7 +1274,8 @@ async function buildCatalog() {
 const hasFeature = f => MODLIST.some(id => (MODINFO.get(id)?.features || []).includes(f));
 function updateFeatureButtons() {
   const stock = hasFeature("stockroom");
-  $("btnStock").hidden = !stock;
+  $("btnStock").hidden = !stock || ServerMenu.active();   // on a server, it's in the server menu
+  ServerMenu.render();
   if (!stock) $("stockModal").classList.remove("on");
 }
 
@@ -1395,6 +1412,45 @@ async function startImport() {
 $("importGo").onclick = startImport;
 $("importLink").onkeydown = e => { if (e.key === "Enter") startImport(); };
 
+// ------------------------------------------------------------ server menu (top bar)
+// The profile's server and what the editor offers for it: its services (Stockroom), the marketplace it prices from,
+// the player name. Hidden for profiles without a server.
+const ServerMenu = (() => {
+  let prof = null;
+  const server = () => (prof && prof.server && prof.server.enabled !== false ? prof.server : null);
+  const has = svc => { const sv = server(); return sv ? sv.services.includes(svc) : svc === "stockroom" && hasFeature("stockroom"); };
+  function render() {
+    const sv = server();
+    $("srvMenu").hidden = !sv;
+    if (!sv) return;
+    $("srvName").textContent = sv.name;
+    const item = (label, sub, attrs) => '<' + (attrs.href ? 'a href="' + esc(attrs.href) + '"' : 'button type="button" data-act="' + attrs.act + '"') +
+      ' role="menuitem" class="srv-item"><span>' + label + '</span>' + (sub ? '<small>' + sub + '</small>' : "") + '</' + (attrs.href ? "a" : "button") + '>';
+    let h = '<div class="srv-head"><b>' + esc(sv.name) + '</b><small>' + (prof.playerName ? "Playing as " + esc(prof.playerName) : "No player name yet") +
+      (sv.marketplace ? " · prices from " + esc(sv.marketplace.name) : "") + '</small></div>';
+    const svc = [];
+    if (sv.services.includes("stockroom")) svc.push(item("Stockroom", "Your safehouse inventory, its changes and targets", { href: "/stockroom" }));
+    if (hasFeature("stockroom")) svc.push(item("Reset Stockroom books…", "Put Stockroom's books and magazines back in their default categories", { act: "books" }));
+    if (svc.length) h += '<div class="srv-sec"><div class="srv-title">Services</div>' + svc.join("") + '</div>';
+    h += '<div class="srv-sec">' + item(prof.playerName ? "Profile details…" : "Set your player name…", "Server, player name and profile name", { act: "profile" }) + '</div>';
+    $("srvPop").innerHTML = h;
+  }
+  function open(on) {
+    $("srvPop").hidden = !on; $("srvBtn").setAttribute("aria-expanded", on ? "true" : "false");
+    if (on) { const first = $("srvPop").querySelector(".srv-item"); if (first) first.focus(); }
+  }
+  $("srvBtn").onclick = e => { e.stopPropagation(); open($("srvPop").hidden); };
+  $("srvPop").onclick = e => {
+    const b = e.target.closest("[data-act]"); if (!b) return;
+    open(false);
+    if (b.dataset.act === "books") $("stockModal").classList.add("on");
+    if (b.dataset.act === "profile") Account.openProfile(false);
+  };
+  document.addEventListener("click", e => { if (!$("srvMenu").contains(e.target)) open(false); });
+  $("srvMenu").addEventListener("keydown", e => { if (e.key === "Escape") { open(false); $("srvBtn").focus(); } });
+  return { update: p => { prof = p; render(); $("btnStock").hidden = !hasFeature("stockroom") || !!server(); }, render, has, active: () => !!server() };
+})();
+
 // ------------------------------------------------------------ Discord account: setups saved on the server
 // Works only when the page is served by the app (Azure). Opened anywhere else, /api is missing and the
 // account area stays hidden, so the page behaves exactly as before (edits kept in this browser only).
@@ -1418,17 +1474,23 @@ const Account = (() => {
     return { ok: r.ok, status: r.status, data };
   }
 
+  // "Nate on OneLife" style labels: the profile name, plus the server when the name doesn't say it.
+  const profLabel = x => x.name + (x.server && !x.name.toLowerCase().includes(x.server.name.toLowerCase()) ? " · " + x.server.name : "");
   function fillSelect() {
     const sel = $("setSel");
-    sel.innerHTML = sets.map(x => '<option value="' + esc(x.id) + '">' + esc(x.name) + '</option>').join("");
+    sel.innerHTML = sets.map(x => '<option value="' + esc(x.id) + '">' + esc(profLabel(x)) + '</option>').join("");
     if (cur) sel.value = cur.id;
   }
   function remember(id) { try { localStorage.setItem(SET_KEY, id); } catch (e) { /* storage unavailable */ } }
 
   async function apply(set) {
-    cur = { id: set.id, name: set.name, version: set.version };
+    cur = { id: set.id, name: set.name, version: set.version, server: set.server || null, playerName: set.playerName || null };
+    const entry = sets.find(x => x.id === set.id);
+    if (entry) Object.assign(entry, { name: set.name, server: set.server ? { id: set.server.id, name: set.server.name } : null, playerName: set.playerName });
+    ServerMenu.update(cur);
+    Market.setProfile({ marketplaceId: cur.server && cur.server.enabled !== false && cur.server.marketplace ? cur.server.marketplace.id : null, playerName: cur.playerName });
     MODLIST = set.mods || [];
-    try { await buildCatalog(); } catch (e) { notice("Some of this setup's mods didn't load. Reload the page to try again.", "warn"); }
+    try { await buildCatalog(); } catch (e) { notice("Some of this profile's mods didn't load. Reload the page to try again.", "warn"); }
     updateModsButton();
     overrides = new Map(Object.entries(set.overrides)); defs = new Map(Object.entries(set.definitions));
     loaded = { overrides: new Map(overrides), defs: new Map(defs), label: "you opened it" };
@@ -1440,10 +1502,10 @@ const Account = (() => {
     status("Saved to your account");
   }
 
-  async function createSet(name, st) {
-    const r = await call("POST", "/api/sets", { name, ...st });
-    if (!r.ok) { alert(r.data && r.data.message ? r.data.message : "Couldn't create the setup."); return null; }
-    sets.unshift({ id: r.data.id, name: r.data.name, version: r.data.version });
+  async function createSet(name, st, extra = {}) {
+    const r = await call("POST", "/api/sets", { name, ...st, ...extra });
+    if (!r.ok) { alert(r.data && r.data.message ? r.data.message : "Couldn't create the profile."); return null; }
+    sets.unshift({ id: r.data.id, name: r.data.name, version: r.data.version, server: r.data.server, playerName: r.data.playerName });
     return r.data;
   }
 
@@ -1494,7 +1556,7 @@ const Account = (() => {
     clearTimeout(timer); await save();
     status("Loading…");
     const r = await call("GET", "/api/sets/" + id);
-    if (r.ok) await apply(r.data); else { alert("Couldn't open that setup."); fillSelect(); }
+    if (r.ok) await apply(r.data); else { alert("Couldn't open that profile."); fillSelect(); }
   }
 
   async function init() {
@@ -1517,10 +1579,10 @@ const Account = (() => {
     $("acct").hidden = false;
     AccountMenu.mount($("userMenu"), me.data, {
       items: [
-        { label: "Your setups…", onClick: () => $("setModal").classList.add("on") },
+        { label: "Profile details…", onClick: () => openProfile(false) },
         { label: "Mods and imports…", onClick: () => $("btnMods").click() },
         { label: "Marketplace prices…", onClick: () => Market.focus() },
-        { label: "Stockroom", href: "/stockroom", show: () => hasFeature("stockroom") },
+        { label: "Stockroom", href: "/stockroom", show: () => ServerMenu.has("stockroom") },
         { label: "Admin dashboard", href: "/admin", show: me.data.role === "admin" },
       ],
       onLogout: async () => {
@@ -1532,22 +1594,24 @@ const Account = (() => {
 
     const local = state(), localSig = sig(local), draft = loadDraft();
     const list = await call("GET", "/api/sets");
-    if (!list.ok) { status("Couldn't load your setups", true); return; }
+    if (!list.ok) { status("Couldn't load your profiles", true); return; }
     sets = list.data;
 
     if (!sets.length) {
-      const made = await createSet("My setup", local);
+      const made = await createSet("My profile", local);
       if (!made) return;
-      cur = { id: made.id, name: made.name, version: made.version }; lastSynced = localSig;
+      cur = { id: made.id, name: made.name, version: made.version, server: null, playerName: null }; lastSynced = localSig;
       remember(made.id); fillSelect(); status("Saved to your account");
-      notice("Signed in as " + esc(me.data.displayName) + ". What's on screen is now saved to your Discord account as <b>My setup</b>, so you can open it on any PC.", "info");
+      notice("Signed in as " + esc(me.data.displayName) + ". What's on screen is now saved to your Discord account as <b>My profile</b>, so you can open it on any PC. " +
+        '<button id="pickServer">Pick your server and player name</button>', "info");
+      $("pickServer").onclick = () => openProfile(false);
       return;
     }
 
     let want = null; try { want = localStorage.getItem(SET_KEY); } catch (e) { /* storage unavailable */ }
     const pick = sets.find(x => x.id === want) || sets[0];
     const full = await call("GET", "/api/sets/" + pick.id);
-    if (!full.ok) { status("Couldn't load your setup", true); return; }
+    if (!full.ok) { status("Couldn't load your profile", true); return; }
     // Edits made in this browser while signed out (not tied to a saved setup) are offered as a new setup.
     const serverSig = sig({ overrides: full.data.overrides, definitions: full.data.definitions, blacklist: full.data.blacklist, mods: full.data.mods });
     const strayEdits = draft && !draft.a && localSig !== serverSig && (overrides.size || defs.size || MODLIST.length);
@@ -1560,7 +1624,7 @@ const Account = (() => {
         " that aren't in your account (" + Object.keys(local.overrides).length.toLocaleString() + " overrides, " +
         Object.keys(local.definitions).length.toLocaleString() + " custom categories here; " +
         Object.keys(full.data.overrides).length.toLocaleString() + " and " + Object.keys(full.data.definitions).length.toLocaleString() +
-        ' saved). <button id="useLocal">Use this browser\'s changes</button> <button id="useSaved">Keep the saved setup</button>', "warn");
+        ' saved). <button id="useLocal">Use this browser\'s changes</button> <button id="useSaved">Keep the saved profile</button>', "warn");
       $("useLocal").onclick = async () => {
         MODLIST = local.mods || [];
         try { await buildCatalog(); } catch (e) { /* the item list says so */ }
@@ -1571,10 +1635,10 @@ const Account = (() => {
         $("blk").dispatchEvent(new Event("input"));   // refreshes everything and saves to the account
         notice("Using this browser's changes; saving them to your account.", "info");
       };
-      $("useSaved").onclick = () => notice("Kept the setup saved in your account.", "info");
+      $("useSaved").onclick = () => notice("Kept the profile saved in your account.", "info");
     } else if (strayEdits) {
-      notice('Opened your saved setup <b>' + esc(full.data.name) + '</b>. This browser also had edits made while signed out. ' +
-        '<button id="keepLocal">Save them as a new setup</button>', "info");
+      notice('Opened your saved profile <b>' + esc(full.data.name) + '</b>. This browser also had edits made while signed out. ' +
+        '<button id="keepLocal">Save them as a new profile</button>', "info");
       $("keepLocal").onclick = async () => {
         const made = await createSet("From this browser " + new Date().toLocaleDateString(), local);
         if (made) { await apply(made); notice("Saved this browser's edits as <b>" + esc(made.name) + "</b>.", "info"); }
@@ -1585,33 +1649,83 @@ const Account = (() => {
   }
 
   $("setSel").onchange = e => switchTo(e.target.value);
-  $("btnSetMenu").onclick = () => $("setModal").classList.add("on");
+
+  // ---- the profile window: details of this profile, or a new one
+  let servers = null, creating = false;
+  async function loadServers() {
+    if (servers) return servers;
+    const r = await call("GET", "/api/servers");
+    servers = r.ok ? r.data.servers : [];
+    return servers;
+  }
+  function serverHelp() {
+    const sv = (servers || []).find(x => x.id === $("profServer").value);
+    $("profServerHelp").innerHTML = !sv ? "No server: you choose the mods and marketplace yourself."
+      : esc(sv.description ? sv.description + ". " : "") + sv.modCount.toLocaleString() + " mods" +
+        (sv.marketplace ? ", prices from " + esc(sv.marketplace.name) : "") + (sv.services.includes("stockroom") ? ", Stockroom" : "") + "." +
+        (creating ? " A new profile starts with the server's mods; you can change them afterwards." : "");
+    if (creating && !$("profName").dataset.touched) suggestName();
+  }
+  function suggestName() {
+    const sv = (servers || []).find(x => x.id === $("profServer").value), pl = $("profPlayer").value.trim();
+    $("profName").value = pl && sv ? pl + " on " + sv.name : pl || (sv ? sv.name : "");
+  }
+  async function openProfile(isNew) {
+    creating = isNew;
+    await loadServers();
+    const curServer = !isNew && cur && cur.server ? cur.server : null;
+    const list = servers.slice();
+    if (curServer && !list.some(x => x.id === curServer.id)) list.push({ ...curServer, modCount: 0, services: curServer.services || [], description: "" });
+    servers = list;
+    $("profServer").innerHTML = '<option value="">No server</option>' + list.map(x => '<option value="' + esc(x.id) + '">' + esc(x.name) + '</option>').join("");
+    $("profServer").value = isNew ? (list[0] ? list[0].id : "") : (curServer ? curServer.id : "");
+    $("profPlayer").value = isNew ? "" : (cur && cur.playerName) || "";
+    $("profName").value = isNew ? "" : (cur && cur.name) || "";
+    delete $("profName").dataset.touched;
+    $("profTitle").textContent = isNew ? "New profile" : "Profile details";
+    $("profSave").textContent = isNew ? "Create profile" : "Save";
+    $("profCopyRow").hidden = !isNew;
+    $("setDelete").hidden = isNew;
+    $("setNew").parentElement.hidden = isNew;
+    serverHelp();
+    $("setModal").classList.add("on");
+    (isNew ? $("profPlayer") : $("profName")).focus();
+  }
+  $("profServer").onchange = serverHelp;
+  $("profPlayer").oninput = () => { if (creating && !$("profName").dataset.touched) suggestName(); };
+  $("profName").oninput = () => { $("profName").dataset.touched = "1"; };
+  $("btnSetMenu").onclick = () => openProfile(false);
+  $("setNew").onclick = () => openProfile(true);
   $("setClose").onclick = () => $("setModal").classList.remove("on");
-  $("setNew").onclick = async () => {
-    const name = (prompt("Name for the new setup (it starts as a copy of what's on screen):", "") || "").trim();
-    if (!name) return;
+  $("profForm").onsubmit = async e => {
+    e.preventDefault();
+    const serverId = $("profServer").value || null, playerName = $("profPlayer").value.trim() || null;
+    const name = ($("profName").value.trim() || (playerName && serverId ? playerName + " on " + (servers.find(x => x.id === serverId) || {}).name : "") || "My profile").slice(0, 80);
     clearTimeout(timer); await save();
-    const made = await createSet(name, state());
-    if (made) { await apply(made); $("setModal").classList.remove("on"); toast('Created "' + made.name + '"'); }
-  };
-  $("setRename").onclick = async () => {
+    if (creating) {
+      // On a server: the server's mods (copied now); the category choices on screen if asked.
+      const st = state(), body = { overrides: $("profCopy").checked ? st.overrides : {}, definitions: $("profCopy").checked ? st.definitions : {},
+        blacklist: st.blacklist, ...(serverId ? {} : { mods: st.mods }) };
+      const made = await createSet(name, body, { serverId, playerName });
+      if (!made) return;
+      await apply(made); $("setModal").classList.remove("on"); toast('Created "' + made.name + '"');
+      return;
+    }
     if (!cur) return;
-    const name = (prompt("New name for this setup:", cur.name) || "").trim();
-    if (!name || name === cur.name) return;
-    clearTimeout(timer);
-    const r = await call("PUT", "/api/sets/" + cur.id, { version: cur.version, name, ...state() });
-    if (!r.ok) { alert(r.data && r.data.message ? r.data.message : "Couldn't rename the setup."); return; }
-    const entry = sets.find(x => x.id === cur.id); if (entry) entry.name = r.data.name;
-    cur.name = r.data.name; cur.version = r.data.version; lastSynced = sig(state()); fillSelect();
-    $("setModal").classList.remove("on"); toast("Renamed");
+    const r = await call("PUT", "/api/sets/" + cur.id, { version: cur.version, name, serverId, playerName, ...state() });
+    if (!r.ok) { alert(r.data && r.data.message ? r.data.message : "Couldn't save the profile."); return; }
+    const mods = cur.server && serverId === cur.server.id ? null : r.data.mods;
+    await apply(r.data);
+    $("setModal").classList.remove("on"); toast("Profile saved");
+    if (serverId && mods && !mods.length) notice("This profile has no mods yet. Use <b>Mods…</b> to add them, or create a new profile on the server to start with its mods.", "info");
   };
   $("setDelete").onclick = async () => {
     if (!cur) return;
-    if (sets.length < 2) { alert("This is your only setup. Create another one before deleting this one."); return; }
-    if (!confirm('Delete the setup "' + cur.name + '" from your account? This can\'t be undone.')) return;
+    if (sets.length < 2) { alert("This is your only profile. Create another one before deleting this one."); return; }
+    if (!confirm('Delete the profile "' + cur.name + '" from your account? Its category choices are deleted too. This can\'t be undone.')) return;
     clearTimeout(timer);
     const r = await call("DELETE", "/api/sets/" + cur.id);
-    if (!r.ok && r.status !== 404) { alert("Couldn't delete the setup."); return; }
+    if (!r.ok && r.status !== 404) { alert("Couldn't delete the profile."); return; }
     sets = sets.filter(x => x.id !== cur.id); cur = null;
     $("setModal").classList.remove("on");
     await switchTo(sets[0].id);
@@ -1620,7 +1734,7 @@ const Account = (() => {
     if (enabled && cur && !conflict && sig(state()) !== lastSynced) { save(); e.preventDefault(); }
   });
 
-  return { init, scheduleSave, currentId: () => (enabled && cur ? cur.id : null),
+  return { init, scheduleSave, currentId: () => (enabled && cur ? cur.id : null), openProfile,
     signedIn: () => enabled, isAdmin: () => admin, available: () => !$("userMenu").hidden };
 })();
 
@@ -1629,15 +1743,20 @@ const Account = (() => {
 // to this browser otherwise). Prices are the average, lowest and highest listing seen by the hourly market job.
 const Market = (() => {
   const KEY = "bcedit.market.v1", SELLERS_KEY = "bcedit.sellers.v1";
-  let markets = [], choice = null, sellers = [];
+  // forced: the marketplace of the profile's server, which wins over the user's own choice; player: the profile's
+  // player name, which is always one of the seller names.
+  let markets = [], choice = null, sellers = [], forced = null, player = null;
   const parseNames = v => [...new Set(String(v).split(",").map(x => x.trim()).filter(Boolean))].slice(0, 10);
+  const eff = () => (forced && markets.some(m => m.id === forced) ? forced : choice);
+  const allSellers = () => parseNames([player, ...sellers].filter(Boolean).join(","));
 
   // What you list right now (by your seller names), to mark items someone else now sells cheaper.
   async function loadMine() {
     MINE = new Map();
-    if (choice && sellers.length) {
+    const names = allSellers();
+    if (eff() && names.length) {
       try {
-        const r = await fetch("/api/markets/" + encodeURIComponent(choice) + "/sellers?names=" + encodeURIComponent(sellers.join(",")), { credentials: "same-origin" });
+        const r = await fetch("/api/markets/" + encodeURIComponent(eff()) + "/sellers?names=" + encodeURIComponent(names.join(",")), { credentials: "same-origin" });
         if (r.ok) MINE = new Map(Object.entries((await r.json()).items));
       } catch (e) { /* offline: nothing marked */ }
     }
@@ -1658,7 +1777,7 @@ const Market = (() => {
   }
 
   function info() {
-    const m = markets.find(x => x.id === choice);
+    const m = markets.find(x => x.id === eff());
     if (!m) { $("marketInfo").textContent = "Pick a marketplace to see average, low and high prices for each item."; return; }
     const when = m.lastSnapshotAt ? new Date(m.lastSnapshotAt).toLocaleString() : "not yet";
     $("marketInfo").textContent = (PRICES ? PRICES.size.toLocaleString() : "0") + " items priced from every listing seen; last snapshot " + when + ". Now is the cheapest listing at the moment and who sells it. Sort with the column titles.";
@@ -1666,10 +1785,10 @@ const Market = (() => {
 
   async function load() {
     PRICES = null;
-    ATM_MKT = (markets.find(x => x.id === choice) || {}).economySettings || {}; setEconomy(); showAtmSettings();
-    if (choice) {
+    ATM_MKT = (markets.find(x => x.id === eff()) || {}).economySettings || {}; setEconomy(); showAtmSettings();
+    if (eff()) {
       try {
-        const r = await fetch("/api/markets/" + encodeURIComponent(choice) + "/prices", { credentials: "same-origin" });
+        const r = await fetch("/api/markets/" + encodeURIComponent(eff()) + "/prices", { credentials: "same-origin" });
         if (r.ok) PRICES = new Map(Object.entries((await r.json()).items));
       } catch (e) { /* offline: no prices */ }
     }
@@ -1709,15 +1828,35 @@ const Market = (() => {
     if (choice && !markets.some(m => m.id === choice)) choice = null;
     $("marketSel").innerHTML = '<option value="">No prices</option>' +
       markets.map(m => '<option value="' + esc(m.id) + '">' + esc(m.name) + '</option>').join("");
-    $("marketSel").value = choice || "";
     $("marketSel").onchange = () => choose($("marketSel").value);
     $("marketBox").hidden = false;
+    showSource();
     await load();
   }
 
+  // The profile's server decides the marketplace (and its Server Economy settings); its player name is one of
+  // your seller names. Without a server, your own choice applies.
+  function showSource() {
+    const f = forced && markets.find(m => m.id === forced);
+    $("marketSel").value = eff() || "";
+    $("marketSel").disabled = !!f;
+    $("marketFrom").hidden = !f;
+    if (f) $("marketFrom").textContent = "From your profile's server. Profiles without a server can pick any marketplace.";
+    $("sellerHelp").textContent = player ? "Your player name (" + player + ") is always included. Add other names you sell under, separated by commas." :
+      "The owner name on your listings (several: separate with commas).";
+  }
+  async function setProfile(p) {
+    const f = p && p.marketplaceId || null, pl = p && p.playerName || null;
+    if (f === forced && pl === player) return;
+    forced = f; player = pl;
+    if (!markets.length) return;
+    showSource(); await load();
+  }
+
   return { init, focus: () => { $("marketSel").focus(); $("marketSel").scrollIntoView({ block: "center" }); },
-    name: () => (markets.find(x => x.id === choice) || {}).name || "the marketplace",
-    current: () => { const m = markets.find(x => x.id === choice); return m && PRICES ? { id: m.id, name: m.name } : null; } };
+    name: () => (markets.find(x => x.id === eff()) || {}).name || "the marketplace",
+    current: () => { const m = markets.find(x => x.id === eff()); return m && PRICES ? { id: m.id, name: m.name } : null; },
+    setProfile };
 })();
 
 // ------------------------------------------------------------ item hover card

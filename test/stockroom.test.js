@@ -72,4 +72,63 @@ describe("stockroom", () => {
     assert.equal((await api(alice, "PUT", "/api/stockroom", { characters: many.slice(0, 20) })).status, 200);
     assert.equal((await api(alice, "PUT", "/api/stockroom", { characters: [character({ identity: "s|w|new" })] })).status, 400);
   });
+
+  const EMPTY = { overrides: {}, definitions: {} };
+  const profile = async (who, name) => (await (await api(who, "POST", "/api/sets", { name, ...EMPTY })).json()).id;
+
+  test("an import is tied to a profile; each profile sees its own characters", async () => {
+    const p1 = await profile(alice, "Nate on OneLife"), p2 = await profile(alice, "Alt");
+    await api(alice, "PUT", "/api/stockroom", { set: p1, characters: [character()] });
+    await api(alice, "PUT", "/api/stockroom", { set: p2, characters: [character({ identity: "x|y|Alt", label: "Alt" })] });
+    const one = await (await api(alice, "GET", `/api/stockroom?set=${p1}`)).json();
+    assert.deepEqual(one.characters.map(c => [c.label, c.setId]), [["Nate on onelifepz.com", p1]]);
+    assert.equal((await (await api(alice, "GET", "/api/stockroom")).json()).characters.length, 2, "all without ?set");
+    // Bob can't import into or read Alice's profile.
+    const bobProfile = await profile(bob, "Bob");
+    assert.equal((await api(bob, "PUT", "/api/stockroom", { set: p1, characters: [character()] })).status, 400);
+    assert.equal((await api(bob, "GET", `/api/stockroom?set=${p1}`)).status, 400);
+    assert.deepEqual((await (await api(bob, "GET", `/api/stockroom?set=${bobProfile}`)).json()).characters, []);
+  });
+
+  test("each import that changed the inventory is kept, and the history says what changed", async () => {
+    const p = await profile(alice, "Nate");
+    const put = items => api(alice, "PUT", "/api/stockroom", { set: p, characters: [character({ items })] });
+    const [c] = (await (await put({ "Base.Axe": 2, "Base.Nails": 150 })).json()).characters;
+    assert.equal(c.imports, 1);
+    await put({ "Base.Axe": 2, "Base.Nails": 150 });                    // unchanged: no new snapshot
+    const second = (await (await put({ "Base.Axe": 3, "Base.Saw": 1 })).json()).characters[0];
+    assert.equal(second.imports, 2);
+    const h1 = await (await api(alice, "GET", `/api/stockroom/${c.id}/history`)).json();
+    assert.deepEqual(h1.snapshots.map(s => [s.kinds, s.total]), [[2, 4], [2, 152]], "newest first");
+    assert.deepEqual(h1.changes.items, [["Base.Nails", 150, 0], ["Base.Axe", 2, 3], ["Base.Saw", 0, 1]], "biggest changes first");
+    await put({ "Base.Axe": 5 });
+    const [newest, mid, oldest] = (await (await api(alice, "GET", `/api/stockroom/${c.id}/history`)).json()).snapshots;
+    const h2 = await (await api(alice, "GET", `/api/stockroom/${c.id}/history?from=${oldest.id}&to=${newest.id}`)).json();
+    assert.deepEqual(h2.changes.items, [["Base.Nails", 150, 0], ["Base.Axe", 2, 5]]);
+    assert.ok(mid);
+    assert.equal((await api(alice, "GET", `/api/stockroom/${c.id}/history?from=abc`)).status, 400);
+    assert.equal((await api(bob, "GET", `/api/stockroom/${c.id}/history`)).status, 404, "another user can't see it");
+    // Forgetting the character forgets its snapshots.
+    await api(alice, "DELETE", `/api/stockroom/${c.id}`);
+    assert.equal((await api(alice, "GET", `/api/stockroom/${c.id}/history`)).status, 404, "gone with its snapshots (cascade)");
+  });
+
+  test("targets: per item, per category and value goals, per profile, private", async () => {
+    const p = await profile(alice, "Nate");
+    const targets = [{ kind: "item", key: "Base.Axe", target: 10 }, { kind: "category", key: "Ammo", target: 1000 },
+      { kind: "value", key: null, target: 500000 }, { kind: "value", key: "Ammo", target: 50000 }];
+    const r = await (await api(alice, "PUT", "/api/stockroom/targets", { set: p, targets })).json();
+    assert.deepEqual(r.targets.map(t => [t.kind, t.key, t.target]).sort(), targets.map(t => [t.kind, t.key, t.target]).sort());
+    const again = await (await api(alice, "GET", `/api/stockroom/targets?set=${p}`)).json();
+    assert.equal(again.targets.length, 4);
+    for (const bad of [[{ kind: "item", key: "axe", target: 1 }], [{ kind: "mood", key: "x", target: 1 }], [{ kind: "item", key: "Base.Axe", target: 0 }],
+      [{ kind: "category", target: 5 }], [{ kind: "item", key: "Base.Axe", target: 1 }, { kind: "item", key: "Base.Axe", target: 2 }]]) {
+      assert.equal((await api(alice, "PUT", "/api/stockroom/targets", { set: p, targets: bad })).status, 400, JSON.stringify(bad));
+    }
+    assert.equal((await api(bob, "GET", `/api/stockroom/targets?set=${p}`)).status, 400, "Bob can't read them");
+    assert.equal((await api(bob, "PUT", "/api/stockroom/targets", { set: p, targets: [] })).status, 400, "or replace them");
+    assert.equal((await (await api(alice, "GET", `/api/stockroom/targets?set=${p}`)).json()).targets.length, 4, "still there");
+    await api(alice, "PUT", "/api/stockroom/targets", { set: p, targets: [] });
+    assert.deepEqual((await (await api(alice, "GET", `/api/stockroom/targets?set=${p}`)).json()).targets, []);
+  });
 });

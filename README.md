@@ -149,3 +149,23 @@ npm run lint
 | `test/` | API tests (real Postgres, fake Discord) |
 | `infra/` | Bicep for all Azure resources |
 | `.github/workflows/` | CI and Deploy |
+
+## Servers and profiles
+
+- **Servers** (admin dashboard › Servers, `servers` + `server_mods`, migration 015) are presets for a Project Zomboid
+  game server: its mods, the marketplace it prices from (with that marketplace's Server Economy settings) and the
+  services the editor offers for it (`stockroom`). Admins only; everyone can list enabled ones (`GET /api/servers`).
+- **Profiles** are what used to be setups (`category_sets`): one of your PZ accounts on a server, with
+  `server_id` and `player_name`. A new profile on a server copies the server's mods once; after that the list is the
+  profile's own. The profile's server decides the marketplace (and so the ATM, store and Black Market prices), and its
+  player name is always one of your seller names. Existing setups became OneLife profiles in migration 015.
+- The **server menu** (top bar) shows the profile's server and its services: Stockroom, and Reset Stockroom books.
+
+## Stockroom
+
+- Inventories belong to a profile (`stockroom_characters.set_id`). Each import that changed a character's
+  inventory is kept (`stockroom_snapshots`, last 100), and **Changes** compares any two imports: what came in and went
+  out, with the value change at average daily lows.
+- **Targets** (`stockroom_targets`, migration 016): how many of an item to keep, how many items of a game category,
+  or a market value to reach (everything or one category). The Targets tab shows a progress ring and a bar per target,
+  with what's missing and what buying the missing items would cost; item targets also get a column in the inventory.

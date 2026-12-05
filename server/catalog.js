@@ -126,11 +126,11 @@ export function createCatalogRouter({ pool }) {
       WITH want AS (SELECT DISTINCT unnest($1::text[]) AS ft),
       latest AS (SELECT DISTINCT ON (mod_id) id, mod_id, created_at FROM mod_versions ORDER BY mod_id, created_at DESC),
       pick AS (
-        SELECT DISTINCT ON (c.full_type) c.full_type, c.name, c.version_id, c.icon_tile, c.icon_name
+        SELECT DISTINCT ON (c.full_type) c.full_type, c.name, c.display_category, c.version_id, c.icon_tile, c.icon_name
           FROM want w JOIN catalog_items c ON c.full_type = w.ft
           JOIN latest l ON l.id = c.version_id JOIN mods m ON m.id = l.mod_id
          ORDER BY c.full_type, (m.kind = 'base') DESC, (c.icon_tile >= 0) DESC, l.created_at DESC)
-      SELECT p.full_type, p.name,
+      SELECT p.full_type, p.name, p.display_category,
              CASE WHEN p.icon_tile >= 0 THEN p.version_id ELSE ic.version_id END AS icon_version,
              CASE WHEN p.icon_tile >= 0 THEN p.icon_tile ELSE ic.icon_tile END AS icon_tile
         FROM pick p
@@ -160,7 +160,8 @@ export function createCatalogRouter({ pool }) {
     const sets = versions.length ? (await pool.query("SELECT id, icons FROM mod_versions WHERE id = ANY($1)", [versions])).rows : [];
     res.json({
       iconSets: Object.fromEntries(sets.map(v => [v.id, { cols: v.icons.cols, perSheet: v.icons.perSheet }])),
-      items: Object.fromEntries(rows.map(r => [r.full_type, { name: r.name, icon: r.icon_version ? [r.icon_version, r.icon_tile] : null }])),
+      // cat: the game's display category (Stockroom groups and category targets use it)
+      items: Object.fromEntries(rows.map(r => [r.full_type, { name: r.name, cat: r.display_category || "Other", icon: r.icon_version ? [r.icon_version, r.icon_tile] : null }])),
       atm,                                   // at the mod's default settings, before the sell %
       atmRaw, atmDefaults,                   // to redo that with the server's settings (web/atm.js)
       shop, blackMarket,                     // the server store's prices and what the Black Market buys (hover card)

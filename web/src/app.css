@@ -495,3 +495,105 @@
   .sr-table td.sr-item { @apply cursor-pointer; }
   .sr-table td.sr-item:hover .nm1 { @apply underline decoration-dotted underline-offset-2; }
 }
+
+/* ---- server menu (top bar) and the profile window */
+@layer components {
+  .srvmenu { @apply relative; }
+  .srvmenu > button { @apply inline-flex items-center gap-1.5 font-semibold; }
+  .srvmenu .srv-dot { @apply size-2 rounded-full; background: var(--color-emerald-500); }
+  .srv-pop {
+    @apply absolute top-[calc(100%+6px)] left-0 z-40 w-80 rounded-xl border p-1.5 whitespace-normal shadow-lg;
+    background: var(--panel); border-color: var(--line);
+  }
+  .srv-pop[hidden] { display: none !important; }
+  .srv-head { @apply flex flex-col px-2.5 py-2; }
+  .srv-head small, .srv-item small { @apply text-xs font-normal; color: var(--muted); }
+  .srv-sec { @apply mt-1 border-t pt-1; border-color: var(--line); }
+  .srv-title { @apply px-2.5 pt-1 pb-0.5 text-[11px] font-semibold tracking-wide uppercase; color: var(--muted); }
+  .srv-item {
+    @apply flex w-full flex-col items-start rounded-lg border-0 bg-transparent px-2.5 py-1.5 text-left text-sm font-medium no-underline shadow-none;
+    color: var(--ink);
+  }
+  .srv-item:hover, .srv-item:focus-visible { @apply outline-none; background: var(--accent-soft); }
+  .prof-box { @apply max-w-md; }
+  .prof-form { @apply mt-2 flex flex-col gap-1; }
+  .prof-form label { @apply mt-2 text-xs font-semibold; }
+  .prof-form .chk { @apply flex items-center gap-2 text-sm font-normal; }
+  .prof-form .chk[hidden], .prof-form [hidden] { display: none !important; }
+  .prof-form .acts { @apply mt-4 flex items-center gap-2; }
+  .prof-form .acts .spacer { @apply flex-1; }
+  .prof-foot { @apply mt-3 border-t pt-3; border-color: var(--line); }
+  .prof-foot[hidden] { display: none !important; }
+}
+@layer components {
+  .srv-edit { @apply mt-4 rounded-lg border p-4; border-color: var(--line); }
+  .srv-edit[hidden] { display: none !important; }
+  .srv-edit h3 { @apply mb-2 font-semibold; }
+  .srv-grid { @apply grid gap-3 sm:grid-cols-2; }
+  .srv-grid label { @apply flex flex-col gap-1 text-xs font-semibold; }
+  .srv-grid label.wide { @apply sm:col-span-2; }
+  .srv-grid label.chk { @apply flex-row items-center gap-2 text-sm font-normal; }
+  .srv-mods { @apply mt-3 flex flex-wrap items-center gap-2 text-sm; }
+  .srv-edit .acts { @apply mt-3 flex justify-end gap-2; }
+  #serverPanel h2 button { @apply ml-auto; }
+}
+
+/* ---- Stockroom: profile, tabs, changes, targets */
+@layer components {
+  .sr-prof { @apply flex items-center gap-2 text-xs; color: var(--muted); }
+  .sr-prof[hidden] { display: none !important; }
+  .sr-tabs { @apply flex gap-1 border-b; border-color: var(--line); }
+  .sr-tabs button { @apply -mb-px rounded-none rounded-t-lg border-0 border-b-2 border-transparent bg-transparent px-4 py-2 text-sm font-semibold shadow-none; color: var(--muted); }
+  .sr-tabs button[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); }
+  .sr-tabs .n { @apply ml-1 rounded-full px-1.5 text-[11px]; background: var(--accent-soft); color: var(--accent); }
+  .stockroom .up { color: var(--color-emerald-600); }
+  .stockroom .down { color: var(--color-rose-600); }
+  .delta { @apply rounded-md px-1.5 py-0.5 font-semibold; }
+  .delta.up { background: color-mix(in srgb, var(--color-emerald-500) 14%, transparent); }
+  .delta.down { background: color-mix(in srgb, var(--color-rose-500) 14%, transparent); }
+  .sr-spark .spark { @apply mt-2 h-16 w-full; }
+  .sr-spark rect { fill: var(--line); }
+  .sr-spark rect.on { fill: var(--accent); }
+  .sr-tg-top { @apply grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]; }
+  .sr-tg-sum { @apply flex items-center gap-5 p-5; }
+  .sr-big { @apply text-3xl font-bold tabular-nums; }
+  .sr-big span { @apply text-base font-medium; color: var(--muted); }
+  .ring .ring-bg { fill: none; stroke: var(--line); stroke-width: 12; }
+  .ring .ring-fg { fill: none; stroke-width: 12; stroke-linecap: round; transition: stroke-dashoffset .5s; }
+  .ring .ring-fg.done { stroke: var(--color-emerald-500); }
+  .ring .ring-fg.mid { stroke: var(--color-amber-500); }
+  .ring .ring-fg.low { stroke: var(--color-rose-500); }
+  .ring .ring-pct { @apply text-2xl font-bold; fill: var(--ink); }
+  .ring .ring-lbl { @apply text-[11px]; fill: var(--muted); }
+  .sr-tg-add { @apply p-5; }
+  .sr-tg-add h3 { @apply m-0 mb-2 text-sm font-semibold; }
+  .sr-tg-fields { @apply grid items-end gap-2 sm:grid-cols-[auto_minmax(0,1fr)_7rem_auto]; }
+  .sr-tg-fields label { @apply flex min-w-0 flex-col gap-1 text-xs font-semibold; }
+  .sr-tg-fields label[hidden] { display: none !important; }
+  .sr-tg-list { @apply flex flex-col; }
+  .sr-tg { @apply flex items-center gap-3 border-t px-4 py-3; border-color: var(--line); }
+  .sr-tg:first-child { @apply border-t-0; }
+  .sr-tg-ic { @apply grid size-10 shrink-0 place-items-center; }
+  .sr-tg-kind { @apply grid size-9 place-items-center rounded-lg text-lg font-bold; background: var(--accent-soft); color: var(--accent); }
+  .sr-tg-main { @apply min-w-0 flex-1; }
+  .sr-tg-head { @apply flex items-baseline gap-2; }
+  .sr-tg-head b { @apply truncate; }
+  .sr-tg-head .tag { @apply rounded px-1.5 text-[10px] font-semibold tracking-wide uppercase; background: var(--bg); color: var(--muted); }
+  .sr-tg-num { @apply ml-auto font-mono text-sm whitespace-nowrap tabular-nums; }
+  .sr-tg .bar { @apply mt-1.5 h-2.5 overflow-hidden rounded-full; background: var(--line); }
+  .sr-tg .bar i { @apply block h-full rounded-full; transition: width .4s; }
+  .sr-tg.done .bar i { background: var(--color-emerald-500); }
+  .sr-tg.mid .bar i { background: var(--color-amber-500); }
+  .sr-tg.low .bar i { background: var(--color-rose-500); }
+  .sr-tg-sub { @apply mt-1 text-xs; color: var(--muted); }
+  .sr-tg.done .sr-tg-sub { color: var(--color-emerald-600); }
+  .sr-tg-acts { @apply flex items-center gap-1; }
+  .sr-tg-acts input { @apply w-24 py-1 text-right text-xs; }
+  .sr-tg-acts button { @apply px-2 py-1 text-xs; }
+  .tgcell { @apply whitespace-nowrap; }
+  .mini { @apply mr-1.5 inline-block h-1.5 w-12 overflow-hidden rounded-full align-middle; background: var(--line); }
+  .mini i { @apply block h-full; }
+  .mini.done i { background: var(--color-emerald-500); }
+  .mini.mid i { background: var(--color-amber-500); }
+  .mini.low i { background: var(--color-rose-500); }
+}
