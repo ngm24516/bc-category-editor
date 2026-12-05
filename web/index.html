@@ -1564,7 +1564,7 @@ const Settings = (() => {
   $("btnSettings2").onclick = () => open();
   $("setvBack").onclick = close;
   document.addEventListener("keydown", e => { if (e.key === "Escape" && isOpen() && !document.querySelector(".modal.on")) close(); });
-  window.addEventListener("hashchange", () => { if (location.hash === "#settings") open(); else if (isOpen()) close(); });
+  window.addEventListener("hashchange", () => { if (location.hash === "#settings") open(); else if (location.hash === "#market") Market.focus(); else if (isOpen()) close(); });
   $("btnSave2").onclick = () => $("btnSave").click();
   $("setvDelete").onclick = () => Account.deleteCurrent();
   $("setvForm").onsubmit = async e => {
@@ -1613,7 +1613,8 @@ const ServerMenu = (() => {
   };
   document.addEventListener("click", e => { if (!$("srvMenu").contains(e.target)) open(false); });
   $("srvMenu").addEventListener("keydown", e => { if (e.key === "Escape") { open(false); $("srvBtn").focus(); } });
-  return { update: p => { prof = p; render(); $("btnStock").hidden = !hasFeature("stockroom") || !!server(); }, render, has, active: () => !!server() };
+  return { update: p => { prof = p; render(); $("btnStock").hidden = !hasFeature("stockroom") || !!server(); }, render, has, active: () => !!server(),
+    name: () => (server() ? server().name : null) };
 })();
 
 // ------------------------------------------------------------ Discord account: setups saved on the server
@@ -1767,8 +1768,10 @@ const Account = (() => {
       items: [
         { label: "Profile settings…", onClick: () => Settings.open() },
         { label: "Mods and imports…", onClick: () => $("btnMods").click() },
-        { label: "Marketplace prices…", onClick: () => Market.focus() },
-        { label: "Stockroom", href: "/stockroom", show: () => ServerMenu.has("stockroom") },
+        { label: () => ServerMenu.name() || "Server", sub: () => (ServerMenu.name() ? "Server" : "No server for this profile"), items: [
+          { label: "Marketplace", sub: () => "Prices from " + Market.name(), onClick: () => Market.focus() },
+          { label: "Stockroom", sub: "Safehouse inventory, changes and targets", href: "/stockroom", show: () => ServerMenu.has("stockroom") },
+        ] },
         { label: "Admin dashboard", href: "/admin", show: me.data.role === "admin" },
       ],
       onLogout: async () => {
@@ -2115,6 +2118,9 @@ async function boot() {
   try { const c = window.claude; downloads = c && c.use ? await c.use("downloads") : null; } catch (e) { downloads = null; }
   await Account.init();
   await Market.init();
+  // Links from the other pages: /#settings opens Profile settings, /#market its marketplace section.
+  if (location.hash === "#settings") Settings.open();
+  else if (location.hash === "#market") Market.focus();
 }
 boot();
 </script>

@@ -298,6 +298,22 @@
   }
   .usermenu .menu [role="menuitem"]:hover, .usermenu .menu [role="menuitem"]:focus-visible { @apply outline-none; background: var(--accent-soft); }
   .menu-sep { @apply my-1 h-px; background: var(--line); }
+  .usermenu .menu [role="menuitem"] { @apply flex flex-col items-start gap-0; }
+  .usermenu .menu [role="menuitem"] small { @apply text-xs; color: var(--muted); }
+  .menu-items { @apply flex flex-col; }
+  .menu-subwrap { @apply relative; }
+  .usermenu .menu .menu-subbtn { @apply relative pl-7; }
+  .menu-chev { @apply absolute top-1/2 left-2.5 -translate-y-1/2 text-base leading-none; color: var(--muted); }
+  .menu-subwrap.open > .menu-subbtn { background: var(--accent-soft); }
+  /* The submenu opens to the left: the menu sits at the right edge of the page. */
+  .submenu {
+    @apply absolute top-[-6px] right-[calc(100%+4px)] z-40 hidden w-60 flex-col rounded-xl border p-1.5 shadow-lg ring-1 ring-black/5;
+    border-color: var(--line); background: var(--panel);
+  }
+  /* A bridge over the gap, so moving the pointer from the item into the submenu doesn't close it. */
+  .submenu::after { @apply absolute top-0 -right-2 h-full w-2; content: ""; }
+  .menu-subwrap.open > .submenu { @apply flex; }
+  .menu-empty { @apply px-2.5 py-2 text-sm; color: var(--muted); }
 
   /* Admin dashboard (web/admin.html) */
   body.admin { @apply overflow-auto; }
