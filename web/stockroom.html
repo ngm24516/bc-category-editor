@@ -20,6 +20,7 @@
   <h1>Stockroom</h1>
   <a class="back" href="/">← Back to the editor</a>
   <div class="spacer"></div>
+  <label class="sr-prof" id="profBox" hidden><span>Profile</span><select id="prof" aria-label="Profile"></select></label>
   <select id="who" aria-label="Character" hidden></select>
   <input type="file" id="fileIn" accept=".txt" multiple hidden>
   <button id="btnImport" class="primary" hidden>Import Stockroom save…</button>
@@ -31,21 +32,27 @@
 <div class="toast" id="toast" role="status"></div>
 <script>
 "use strict";
-// The user's Stockroom: what each of their characters has in their safehouse (imported from the Stockroom
-// mod's save files, decoded here; only item totals are saved, /api/stockroom), priced with the marketplace
-// they chose (/api/markets) and, when an economy mod has an ATM, what it pays. Names, icons and ATM values
-// come from /api/catalog/lookup.
+// The Stockroom of one profile (a PZ account on a server): what its characters have in their safehouse
+// (imported from the Stockroom mod's save files, decoded here; only item totals are saved, /api/stockroom),
+// what changed between imports, and targets with how close the stock is to them. Priced with the profile's server
+// marketplace (or the user's choice for profiles without a server) and, when an economy mod has an ATM, what it
+// pays. Names, icons, categories and ATM values come from /api/catalog/lookup.
 const $ = id => document.getElementById(id);
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const money = v => v.toLocaleString(undefined, { maximumFractionDigits: 2 });
 const FT = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_.-]+$/;
 const FOLDER = "%USERPROFILE%\\Zomboid\\Lua\\Stockroom";
 
+const SET_KEY = "bcedit.set.v1";
+let profiles = [], profile = null, tab = "inventory", targets = [], history = null, cmp = { from: null, to: null };
 let chars = [], cur = null, markets = [], choice = null, PRICES = null, LOOK = { items: {}, iconSets: {}, atm: {}, raw: {}, def: {}, cond: new Set(), shop: {}, bm: {} };
 // Server Economy's prices: the chosen marketplace's server settings (set by an admin), overridden by any the user
 // pasted in the editor's Server settings (shared), else the mod's defaults.
 let ATM_USER = ATMCalc.load(), ATM_SET = { ...ATM_USER };
-const marketSettings = () => (markets.find(x => x.id === choice) || {}).economySettings || {};
+// The profile's server's marketplace wins over the user's own choice.
+const serverMarket = () => (profile && profile.server && profile.server.marketplace && markets.some(m => m.id === profile.server.marketplace.id) ? profile.server.marketplace.id : null);
+const mkt = () => serverMarket() || choice;
+const marketSettings = () => (markets.find(x => x.id === mkt()) || {}).economySettings || {};
 const setEconomy = () => { ATM_SET = { ...marketSettings(), ...ATM_USER }; };
 const atmRaw = ft => LOOK.raw[ft] || [LOOK.atm[ft], ""];   // versions before format 4 have only the value
 const atmUnit = ft => (ft in LOOK.atm ? ATMCalc.value(atmRaw(ft), ATM_SET, LOOK.def, true) : null);
@@ -73,19 +80,20 @@ function icon(ft, size = 28) {
 // ---- loading
 // MINE: what you list on the marketplace (by the seller names set in the editor): fullType -> [price, qty, owner, shop].
 let MINE = new Map(), sellers = [];
+const allSellers = () => [...new Set([profile && profile.playerName, ...sellers].filter(Boolean))];
 const undercut = ft => { const m = MINE.get(ft), p = PRICES && PRICES.get(ft); return !!(m && p && p[4] != null && p[4] < m[0]); };
 async function loadPrices() {
   PRICES = null; MINE = new Map();
-  if (choice) {
-    try { PRICES = new Map(Object.entries((await api("GET", `/api/markets/${encodeURIComponent(choice)}/prices`)).items)); } catch { /* no prices */ }
-    if (sellers.length) {
-      try { MINE = new Map(Object.entries((await api("GET", `/api/markets/${encodeURIComponent(choice)}/sellers?names=${encodeURIComponent(sellers.join(","))}`)).items)); } catch { /* none marked */ }
+  if (mkt()) {
+    try { PRICES = new Map(Object.entries((await api("GET", `/api/markets/${encodeURIComponent(mkt())}/prices`)).items)); } catch { /* no prices */ }
+    if (allSellers().length) {
+      try { MINE = new Map(Object.entries((await api("GET", `/api/markets/${encodeURIComponent(mkt())}/sellers?names=${encodeURIComponent(allSellers().join(","))}`)).items)); } catch { /* none marked */ }
     }
   }
 }
-async function loadLookup() {
+async function loadLookup(extra = []) {
   const c = chars.find(x => x.id === cur);
-  const fts = c ? Object.keys(c.items).filter(f => !(f in LOOK.items)) : [];
+  const fts = [...new Set([...(c ? Object.keys(c.items) : []), ...extra, ...targets.filter(t => t.kind === "item").map(t => t.key)])].filter(f => !(f in LOOK.items));
   if (!fts.length) return;
   try {
     // The setup's mod.info ids (the editor keeps them): some ATM values depend on other mods (Guns of Marz).
@@ -100,10 +108,35 @@ async function loadLookup() {
   } catch { /* names fall back to the item type */ }
 }
 async function loadChars() {
-  chars = (await api("GET", "/api/stockroom")).characters;
+  chars = (await api("GET", `/api/stockroom${profile ? `?set=${encodeURIComponent(profile.id)}` : ""}`)).characters;
   if (!chars.some(c => c.id === cur)) cur = chars[0] ? chars[0].id : null;
   await loadLookup();
+  await loadHistory();
 }
+async function loadTargets() {
+  targets = profile ? (await api("GET", `/api/stockroom/targets?set=${encodeURIComponent(profile.id)}`)).targets : [];
+}
+async function loadHistory() {
+  history = null;
+  if (!cur) return;
+  const qs = cmp.from && cmp.to ? `?from=${encodeURIComponent(cmp.from)}&to=${encodeURIComponent(cmp.to)}` : "";
+  try { history = await api("GET", `/api/stockroom/${encodeURIComponent(cur)}/history${qs}`); } catch { history = null; }
+  if (history && history.changes) await loadLookup(history.changes.items.map(x => x[0]));
+}
+// The profile: the one open in the editor (this browser), else the newest.
+async function loadProfile(id) {
+  profiles = await api("GET", "/api/sets");
+  let want = id; if (!want) { try { want = localStorage.getItem(SET_KEY); } catch { /* storage unavailable */ } }
+  const pick = profiles.find(x => x.id === want) || profiles[0];
+  profile = pick ? await api("GET", `/api/sets/${encodeURIComponent(pick.id)}`) : null;
+  if (profile) { try { localStorage.setItem(SET_KEY, profile.id); } catch { /* storage unavailable */ } }
+  $("profBox").hidden = profiles.length < 1;
+  $("prof").innerHTML = profiles.map(x => `<option value="${esc(x.id)}">${esc(x.name)}${x.server && !x.name.toLowerCase().includes(x.server.name.toLowerCase()) ? " · " + esc(x.server.name) : ""}</option>`).join("");
+  if (profile) $("prof").value = profile.id;
+  setEconomy();
+}
+// Stockroom is a service of some servers (OneLife); profiles without a server can always use it.
+const offered = () => !profile || !profile.server || profile.server.services.includes("stockroom");
 
 // ---- drawing
 function empty() {
@@ -121,13 +154,147 @@ function empty() {
   </div></section>`;
 }
 
+// ---- values: market value at the average daily low (else the average), per item and in total
+const unitValue = ft => { const p = PRICES && PRICES.get(ft); return p ? (p[9] || p[0]) : null; };
+const catOf = ft => (LOOK.items[ft] && LOOK.items[ft].cat) || "Other";
+
+// Each target with where the stock is now: { t, have, pct, label, sub, need, cost }.
+function targetProgress(c) {
+  const items = c ? c.items : {};
+  return targets.map(t => {
+    let have = 0, label, cost = null;
+    if (t.kind === "item") {
+      have = items[t.key] || 0; label = (LOOK.items[t.key] && LOOK.items[t.key].name) || t.key;
+      const u = unitValue(t.key);
+      if (u != null && have < t.target) cost = (t.target - have) * u;
+    } else if (t.kind === "category") {
+      for (const [ft, n] of Object.entries(items)) if (catOf(ft) === t.key) have += n;
+      label = t.key;
+    } else {
+      for (const [ft, n] of Object.entries(items)) if (!t.key || catOf(ft) === t.key) { const u = unitValue(ft); if (u != null) have += u * n; }
+      label = t.key ? `${t.key} value` : "Stockroom value";
+    }
+    const pct = Math.min(100, have / t.target * 100);
+    return { t, have, pct, label, need: Math.max(0, t.target - have), cost };
+  });
+}
+const kindName = { item: "Item", category: "Category", value: "Value" };
+
+function ring(pct, size = 120, label = "") {
+  const r = size / 2 - 9, C = 2 * Math.PI * r, off = C * (1 - pct / 100);
+  return `<svg class="ring" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" role="img" aria-label="${Math.round(pct)}%">
+    <circle class="ring-bg" cx="${size / 2}" cy="${size / 2}" r="${r}"/>
+    <circle class="ring-fg ${pct >= 100 ? "done" : pct >= 50 ? "mid" : "low"}" cx="${size / 2}" cy="${size / 2}" r="${r}" stroke-dasharray="${C.toFixed(1)}" stroke-dashoffset="${off.toFixed(1)}" transform="rotate(-90 ${size / 2} ${size / 2})"/>
+    <text x="50%" y="50%" text-anchor="middle" dy="0.1em" class="ring-pct">${Math.round(pct)}%</text>
+    ${label ? `<text x="50%" y="50%" text-anchor="middle" dy="1.5em" class="ring-lbl">${esc(label)}</text>` : ""}</svg>`;
+}
+const fmtVal = (t, v) => (t.kind === "value" ? "$" + money(Math.round(v)) : Math.round(v).toLocaleString());
+
+function renderTargets(c) {
+  const prog = targetProgress(c), met = prog.filter(x => x.pct >= 100).length;
+  const avg = prog.length ? prog.reduce((a, x) => a + x.pct, 0) / prog.length : 0;
+  const cats = [...new Set(Object.keys(c ? c.items : {}).map(catOf))].sort();
+  const itemOpts = Object.keys(c ? c.items : {}).map(ft => `<option value="${esc((LOOK.items[ft] && LOOK.items[ft].name) || ft)} · ${esc(ft)}"></option>`).join("");
+  const toBuy = prog.reduce((a, x) => a + (x.cost || 0), 0);
+  return `
+    <section class="sr-tg-top">
+      <div class="panel sr-tg-sum">${ring(avg, 132, "of the way")}
+        <div><div class="sr-big">${met.toLocaleString()} <span>of ${prog.length.toLocaleString()} targets met</span></div>
+          <p class="muted-note">The ring is the average progress over all targets.${toBuy ? ` Buying what's missing for your item targets would cost about <b>$${money(Math.round(toBuy))}</b> at average daily lows.` : ""}</p></div></div>
+      <form class="panel sr-tg-add" id="tgForm" autocomplete="off">
+        <h3>Add a target</h3>
+        <div class="sr-tg-fields">
+          <label>Kind <select id="tgKind"><option value="item">Item: how many to keep</option><option value="category">Category: how many items</option><option value="value">Value: market value to reach</option></select></label>
+          <label id="tgItemBox">Item <input type="text" id="tgItem" list="tgItems" placeholder="Search your items, or type a type like Base.Axe"><datalist id="tgItems">${itemOpts}</datalist></label>
+          <label id="tgCatBox" hidden>Category <select id="tgCat">${cats.map(x => `<option>${esc(x)}</option>`).join("")}</select></label>
+          <label id="tgValBox" hidden>Of <select id="tgValCat"><option value="">Everything</option>${cats.map(x => `<option>${esc(x)}</option>`).join("")}</select></label>
+          <label>Target <input id="tgNum" type="number" min="1" step="1" required placeholder="e.g. 200"></label>
+          <button class="primary">Add</button>
+        </div>
+        <p class="muted-note" id="tgNote">Categories are the game's item categories. Values use the average daily low on ${esc((markets.find(x => x.id === mkt()) || {}).name || "the marketplace")}.</p>
+      </form>
+    </section>
+    <section class="panel">
+      <h2>Targets <span class="n">${prog.length}</span></h2>
+      ${!prog.length ? '<div class="empty muted">No targets yet. Add one above: keep 200 boxes of 9mm, have 1,000 items of Ammo, or reach $500k of stock.</div>' :
+        `<div class="sr-tg-list">${prog.sort((a, b) => a.pct - b.pct).map(x => `
+        <div class="sr-tg ${x.pct >= 100 ? "done" : x.pct >= 50 ? "mid" : "low"}">
+          <div class="sr-tg-ic">${x.t.kind === "item" ? icon(x.t.key, 32) : `<span class="sr-tg-kind">${x.t.kind === "value" ? "$" : "#"}</span>`}</div>
+          <div class="sr-tg-main">
+            <div class="sr-tg-head"><b>${esc(x.label)}</b><span class="tag">${kindName[x.t.kind]}</span>
+              <span class="sr-tg-num">${fmtVal(x.t, x.have)} / ${fmtVal(x.t, x.t.target)}</span></div>
+            <div class="bar"><i style="width:${x.pct.toFixed(1)}%"></i></div>
+            <div class="sr-tg-sub">${x.pct >= 100 ? "Target met" + (x.have > x.t.target ? ` · ${fmtVal(x.t, x.have - x.t.target)} over` : "")
+              : `${Math.round(x.pct)}% · ${fmtVal(x.t, x.need)} to go${x.cost != null ? ` · about $${money(Math.round(x.cost))} to buy` : ""}`}</div>
+          </div>
+          <div class="sr-tg-acts"><input type="number" min="1" step="1" value="${esc(x.t.target)}" data-tgset="${esc(x.t.kind)}|${esc(x.t.key ?? "")}" aria-label="Target">
+            <button data-tgdel="${esc(x.t.kind)}|${esc(x.t.key ?? "")}" title="Remove this target" aria-label="Remove">✕</button></div>
+        </div>`).join("")}</div>`}
+    </section>`;
+}
+
+function renderChanges(c) {
+  if (!history || history.snapshots.length < 2) {
+    return `<section class="panel"><div class="empty muted">${history && history.snapshots.length === 1
+      ? `One import so far (${esc(new Date(history.snapshots[0].importedAt).toLocaleString())}). Import again after the stock changes to see what came in and went out.`
+      : "No imports yet."}</div></section>`;
+  }
+  const ch = history.changes, snaps = history.snapshots, fmt = t => new Date(t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  const rows = ch.items.map(([ft, a, b]) => ({ ft, a, b, d: b - a, name: (LOOK.items[ft] && LOOK.items[ft].name) || ft, v: unitValue(ft) }));
+  const inQty = rows.filter(r => r.d > 0).reduce((s, r) => s + r.d, 0), outQty = rows.filter(r => r.d < 0).reduce((s, r) => s - r.d, 0);
+  const net = rows.reduce((s, r) => s + (r.v != null ? r.v * r.d : 0), 0);
+  // Total items at each import, oldest first: a small bar chart.
+  const series = snaps.slice().reverse(), maxT = Math.max(1, ...series.map(x => x.total)), W = Math.max(240, series.length * 26);
+  const bars = series.map((x, i) => {
+    const h = Math.max(2, x.total / maxT * 70), on = x.id === ch.from || x.id === ch.to;
+    return `<g><rect x="${i * 26 + 4}" y="${80 - h}" width="18" height="${h}" rx="3" class="${on ? "on" : ""}"><title>${esc(fmt(x.importedAt))}: ${x.total.toLocaleString()} items, ${x.kinds.toLocaleString()} types</title></rect></g>`;
+  }).join("");
+  const opt = sel => snaps.map(x => `<option value="${esc(x.id)}"${x.id === sel ? " selected" : ""}>${esc(fmt(x.importedAt))} · ${x.total.toLocaleString()} items</option>`).join("");
+  return `
+    <section class="cards" aria-label="Changes">
+      <div class="card"><div class="k">Came in</div><div class="v up">+${inQty.toLocaleString()}</div><div class="muted-note">${rows.filter(r => r.d > 0).length} item types</div></div>
+      <div class="card"><div class="k">Went out</div><div class="v down">−${outQty.toLocaleString()}</div><div class="muted-note">${rows.filter(r => r.d < 0).length} item types</div></div>
+      <div class="card"><div class="k">Value change</div><div class="v ${net >= 0 ? "up" : "down"}">${rows.some(r => r.v != null) ? (net >= 0 ? "+$" : "−$") + money(Math.round(Math.abs(net))) : "–"}</div><div class="muted-note">${rows.some(r => r.v != null) ? "at average daily lows" : "none of these items has a price"}</div></div>
+      <div class="card sr-spark"><div class="k">Items at each import</div><svg viewBox="0 0 ${W} 84" preserveAspectRatio="xMinYMax meet" class="spark">${bars}</svg></div>
+    </section>
+    <section class="panel">
+      <h2>What changed <span class="n">${rows.length}</span><span class="spacer"></span>
+        <label class="sr-market">From <select id="cmpFrom">${opt(ch.from)}</select></label>
+        <label class="sr-market">to <select id="cmpTo">${opt(ch.to)}</select></label></h2>
+      ${!rows.length ? '<div class="empty muted">Nothing changed between these two imports.</div>' : `
+      <div class="sr-table"><table class="grid"><thead><tr><th></th><th>Item</th><th class="num">Before</th><th class="num">After</th><th class="num">Change</th><th class="num">Value</th></tr></thead><tbody>
+      ${rows.map(r => `<tr><td>${icon(r.ft)}</td><td class="sr-item" data-ft="${esc(r.ft)}"><span class="nm1">${esc(r.name)}</span><span class="sub mono">${esc(r.ft)}</span></td>
+        <td class="num">${r.a.toLocaleString()}</td><td class="num">${r.b.toLocaleString()}</td>
+        <td class="num"><span class="delta ${r.d > 0 ? "up" : "down"}">${r.d > 0 ? "+" : "−"}${Math.abs(r.d).toLocaleString()}</span></td>
+        <td class="num">${r.v != null ? `<span class="${r.d > 0 ? "up" : "down"}">${r.d > 0 ? "+" : "−"}$${money(Math.round(Math.abs(r.v * r.d)))}</span>` : '<span class="muted">–</span>'}</td></tr>`).join("")}
+      </tbody></table></div>`}
+    </section>`;
+}
+
 function render() {
   const c = chars.find(x => x.id === cur);
+  if (!offered()) {
+    $("btnImport").hidden = true; $("who").hidden = true;
+    $("page").innerHTML = `<div class="panel"><div class="empty">Stockroom isn't a service of <b>${esc(profile.server.name)}</b>. Pick a profile on a server that has it (like OneLife) at the top right.</div></div>`;
+    return;
+  }
   $("btnImport").hidden = false;
   $("who").hidden = chars.length < 2;
   $("who").innerHTML = chars.map(x => `<option value="${esc(x.id)}">${esc(x.label)}</option>`).join("");
   if (c) $("who").value = c.id;
   if (!c) { $("page").innerHTML = empty(); return; }
+  const prog = targetProgress(c), byItem = new Map(prog.filter(x => x.t.kind === "item").map(x => [x.t.key, x]));
+  const tabs = `<nav class="sr-tabs" role="tablist">
+      <button role="tab" data-tab="inventory" aria-selected="${tab === "inventory"}">Inventory</button>
+      <button role="tab" data-tab="changes" aria-selected="${tab === "changes"}">Changes${history && history.changes && history.changes.items.length ? ` <span class="n">${history.changes.items.length}</span>` : ""}</button>
+      <button role="tab" data-tab="targets" aria-selected="${tab === "targets"}">Targets${prog.length ? ` <span class="n">${prog.filter(x => x.pct >= 100).length}/${prog.length}</span>` : ""}</button>
+    </nav>`;
+  const meta = `<section class="sr-meta">
+      <div><b>${esc(c.label)}</b><span class="muted-note"> · ${profile ? esc(profile.name) + " · " : ""}save #${esc(c.sequence)} · imported ${esc(new Date(c.importedAt).toLocaleString())}${c.imports ? ` · ${c.imports} import${c.imports === 1 ? "" : "s"} kept` : ""}</span></div>
+      <div class="muted-note">${(c.houses || []).map(h => `${esc(h.name)} (${h.containers} containers)`).join(" · ") || "No safehouse snapshot in this save"}</div>
+    </section>`;
+  if (tab === "targets") { $("page").innerHTML = meta + tabs + renderTargets(c); syncTargetForm(); return; }
+  if (tab === "changes") { $("page").innerHTML = meta + tabs + renderChanges(c); return; }
 
   const rows = Object.entries(c.items).map(([ft, n]) => {
     const it = LOOK.items[ft], p = PRICES && PRICES.get(ft);
@@ -143,6 +310,7 @@ function render() {
   const total = k => priced.reduce((a, r) => a + r.p[k] * r.n, 0);
   const key = sort.key, dir = sort.dir;
   const val = r => key === "name" ? r.name.toLowerCase() : key === "n" ? r.n : key === "value" ? r.value : key === "atm" ? r.atm
+    : key === "target" ? (byItem.has(r.ft) ? byItem.get(r.ft).pct : null)
     : r.p ? r.p[{ avg: 0, low: 1, high: 2, now: 4, avglow: 9 }[key]] ?? null : null;
   const needle = q.trim().toLowerCase();
   const shown = rows.filter(r => !needle || r.name.toLowerCase().includes(needle) || r.ft.toLowerCase().includes(needle))
@@ -154,13 +322,10 @@ function render() {
   const th = (k, label, cls = "") => `<th class="${cls}"><button class="sorter${key === k ? " on" : ""}" data-sort="${k}" data-dir="${key === k ? (dir < 0 ? "desc" : "asc") : ""}">${label}</button></th>`;
   const card = (k, v, sub = "") => `<div class="card"><div class="k">${k}</div><div class="v">${v}</div>${sub ? `<div class="muted-note">${sub}</div>` : ""}</div>`;
   const LIMIT = 2000;
-  const m = markets.find(x => x.id === choice);
+  const m = markets.find(x => x.id === mkt());
+  const tgCell = r => { const x = byItem.get(r.ft); return x ? `<td class="num tgcell" title="Target ${x.t.target.toLocaleString()}: ${Math.round(x.pct)}%"><span class="mini ${x.pct >= 100 ? "done" : x.pct >= 50 ? "mid" : "low"}"><i style="width:${x.pct.toFixed(0)}%"></i></span>${r.n.toLocaleString()}/${x.t.target.toLocaleString()}</td>` : '<td class="num muted">–</td>'; };
 
-  $("page").innerHTML = `
-    <section class="sr-meta">
-      <div><b>${esc(c.label)}</b><span class="muted-note"> · save #${esc(c.sequence)} · imported ${esc(new Date(c.importedAt).toLocaleString())}</span></div>
-      <div class="muted-note">${(c.houses || []).map(h => `${esc(h.name)} (${h.containers} containers)`).join(" · ") || "No safehouse snapshot in this save"}</div>
-    </section>
+  $("page").innerHTML = meta + tabs + `
     <section class="cards" aria-label="Totals">
       ${card("Item types", rows.length.toLocaleString())}
       ${card("Items", totalQty.toLocaleString())}
@@ -173,17 +338,18 @@ function render() {
         <span class="spacer"></span>
         <input type="search" id="q" placeholder="Search your stockroom" value="${esc(q)}" aria-label="Search your stockroom">
         ${hasAtm ? `<label class="sr-market" title="Server Economy's ATM pays each item's value × this percent (your server's SellValuePercent) × its category percents. Set all of your server's ATM settings in the editor: ATM sell % › Server settings.">ATM sell % <input type="number" id="atmPct" min="0" max="10000" step="1" value="${esc(atmPct())}"></label>` : ""}
-        <label class="sr-market">Prices from <select id="market"><option value="">No prices</option>${markets.map(x => `<option value="${esc(x.id)}"${x.id === choice ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
+        ${serverMarket() ? `<span class="sr-market" title="Your profile's server prices from this marketplace">Prices from <b>${esc(m ? m.name : "")}</b></span>`
+          : `<label class="sr-market">Prices from <select id="market"><option value="">No prices</option>${markets.map(x => `<option value="${esc(x.id)}"${x.id === choice ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>`}
         <button id="forget" title="Remove this character's inventory from your account">Forget this character</button>
       </h2>
       ${!PRICES ? `<p class="notice info show sr-note">${markets.length ? "Choose a marketplace under <b>Prices from</b> to see what each item is worth." : "No marketplace has been added yet, so there are no prices to show."}</p>` : ""}
-      <div class="sr-table"><table class="grid"><thead><tr><th></th>${th("name", "Item")}${th("n", "Qty", "num")}${hasAtm ? th("atm", "ATM", "num") : ""}${th("avg", "Avg", "num")}${th("avglow", "Avg low", "num")}${th("low", "Low", "num")}${th("high", "High", "num")}${th("now", "Now", "num")}${th("value", "Value", "num")}</tr></thead><tbody>
+      <div class="sr-table"><table class="grid"><thead><tr><th></th>${th("name", "Item")}${th("n", "Qty", "num")}${hasAtm ? th("atm", "ATM", "num") : ""}${th("avg", "Avg", "num")}${th("avglow", "Avg low", "num")}${th("low", "Low", "num")}${th("high", "High", "num")}${th("now", "Now", "num")}${th("value", "Value", "num")}${targets.some(t => t.kind === "item") ? th("target", "Target", "num") : ""}</tr></thead><tbody>
       ${shown.slice(0, LIMIT).map(r => `<tr${undercut(r.ft) ? ` class="undercut" title="Someone else now lists this cheaper than you: ${esc(money(r.p[4]))} vs your ${esc(money(MINE.get(r.ft)[0]))}"` : ""}><td>${icon(r.ft)}</td>
         <td class="sr-item" data-ft="${esc(r.ft)}"><span class="nm1">${esc(r.name)}</span><span class="sub mono">${esc(r.ft)}${r.known ? "" : " · not in the catalog"}</span></td>
         <td class="num">${r.n.toLocaleString()}</td>
         ${hasAtm ? (r.atm == null ? '<td class="num muted">–</td>' : `<td class="num" title="Value ${money(ATMCalc.value(atmRaw(r.ft), ATM_SET, LOOK.def))} × ${esc(atmPct())}% · ${money(r.atmTotal)} for all ${r.n.toLocaleString()}${LOOK.cond.has(r.ft) ? " at full condition; worn ones pay less (down to 25%)" : ""}">${money(r.atm)}</td>`) : ""}
         ${r.p ? `<td class="num" title="Average of ${r.p[3]} listing${r.p[3] === 1 ? "" : "s"}">${money(r.p[0])}</td><td class="num" title="Average of the cheapest listing on each of ${r.p[10]} day${r.p[10] === 1 ? "" : "s"} listed">${money(r.p[9])}</td><td class="num">${money(r.p[1])}</td><td class="num">${money(r.p[2])}</td>${nowCell(r.p)}<td class="num"><b>${money(Math.round(r.value))}</b></td>`
-          : `<td class="num muted">–</td><td class="num muted">–</td><td class="num muted">–</td><td class="num muted">–</td><td class="num muted">–</td><td class="num muted">–</td>`}</tr>`).join("")}
+          : `<td class="num muted">–</td><td class="num muted">–</td><td class="num muted">–</td><td class="num muted">–</td><td class="num muted">–</td><td class="num muted">–</td>`}${targets.some(t => t.kind === "item") ? tgCell(r) : ""}</tr>`).join("")}
       </tbody></table></div>
       ${shown.length > LIMIT ? `<p class="empty muted">Showing ${LIMIT.toLocaleString()} of ${shown.length.toLocaleString()} item types. Search to narrow it down.</p>` : ""}
       ${!shown.length ? `<p class="empty muted">Nothing matches that search.</p>` : ""}
@@ -208,12 +374,12 @@ function cardFacts(ft) {
   if (LOOK.shop[ft]) f.store = { price: ATMCalc.storePrice(LOOK.shop[ft], ATM_SET, LOOK.def), fluct: ATMCalc.fluctuation(ATM_SET, LOOK.def) };
   if (LOOK.bm[ft]) { const b = ATMCalc.blackMarket(LOOK.bm[ft], ATM_SET, LOOK.def); if (b) f.blackMarket = b; }
   if (f.atm || f.store || f.blackMarket) {
-    const m = markets.find(x => x.id === choice), mkt = Object.keys(marketSettings()).length, mine = Object.keys(ATM_USER).length;
-    f.settings = mkt ? `Using ${m.name}'s server settings${mine ? `, with ${mine} of your own` : ""}.`
+    const m = markets.find(x => x.id === mkt()), fromMkt = Object.keys(marketSettings()).length, mine = Object.keys(ATM_USER).length;
+    f.settings = fromMkt ? `Using ${m.name}'s server settings${mine ? `, with ${mine} of your own` : ""}.`
       : mine > 1 ? "Using the server settings you pasted in the editor." : "Using the mod's default settings.";
   }
   const p = PRICES && PRICES.get(ft);
-  if (p) f.market = { name: (markets.find(x => x.id === choice) || {}).name, avg: p[0], low: p[1], high: p[2], n: p[3], now: p[4], owner: p[5], shop: p[6], qty: p[8], avgLow: p[9], days: p[10] };
+  if (p) f.market = { name: (markets.find(x => x.id === mkt()) || {}).name, avg: p[0], low: p[1], high: p[2], n: p[3], now: p[4], owner: p[5], shop: p[6], qty: p[8], avgLow: p[9], days: p[10] };
   const m = MINE.get(ft);
   if (m && f.market) f.market.mine = { price: m[0], qty: m[1], undercut: undercut(ft) };
   return f;
@@ -222,7 +388,7 @@ const srCard = ItemCard.attach(document.body, ".sr-item", el => cardFacts(el.dat
 // Click an item: its facts and its marketplace prices per day.
 document.addEventListener("click", e => {
   const el = e.target.closest(".sr-item"); if (!el) return;
-  const ft = el.dataset.ft, m = markets.find(x => x.id === choice);
+  const ft = el.dataset.ft, m = markets.find(x => x.id === mkt());
   srCard.hide();
   PriceHistory.open({ ft, name: (LOOK.items[ft] || {}).name || ft, iconHtml: icon(ft), facts: cardFacts(ft), market: m && PRICES ? { id: m.id, name: m.name } : null });
 });
@@ -250,19 +416,59 @@ async function importFiles(files) {
     items: Object.fromEntries([...stockItems(v)].filter(([ft, n]) => FT.test(ft) && ft.length <= 200 && n >= 1).map(([ft, n]) => [ft, Math.min(1e9, Math.round(n))])),
   }));
   try {
-    const saved = (await api("PUT", "/api/stockroom", { characters })).characters;
+    const saved = (await api("PUT", "/api/stockroom", { set: profile ? profile.id : undefined, characters })).characters;
     cur = saved[0].id;
     const noSnap = characters.filter(x => !x.houses.length).length;
     toast(`Imported ${saved.map(x => x.label).join(", ")}${noSnap ? ". No safehouse snapshot yet: open Stockroom in your safehouse, let it scan, then import again." : "."}`);
   } catch (e) { return toast(e.message); }
+  cmp = { from: null, to: null };
   await loadChars(); render();
 }
+
+// ---- targets
+function syncTargetForm() {
+  const k = $("tgKind") && $("tgKind").value; if (!k) return;
+  $("tgItemBox").hidden = k !== "item"; $("tgCatBox").hidden = k !== "category"; $("tgValBox").hidden = k !== "value";
+  $("tgNum").placeholder = k === "value" ? "e.g. 500000" : k === "category" ? "e.g. 1000" : "e.g. 200";
+}
+async function saveTargets(next, msg) {
+  try {
+    targets = (await api("PUT", "/api/stockroom/targets", { set: profile.id, targets: next.map(t => ({ kind: t.kind, key: t.key ?? null, target: t.target })) })).targets;
+    await loadLookup();
+    if (msg) toast(msg);
+  } catch (e) { toast(e.message); }
+  render();
+}
+const tKey = t => `${t.kind}|${t.key ?? ""}`;
 
 // ---- events
 $("btnImport").onclick = () => $("fileIn").click();
 $("fileIn").addEventListener("change", e => { const f = [...e.target.files]; e.target.value = ""; if (f.length) importFiles(f); });
-$("who").onchange = async () => { cur = $("who").value; await loadLookup(); render(); };
+$("who").onchange = async () => { cur = $("who").value; cmp = { from: null, to: null }; await loadLookup(); await loadHistory(); render(); };
+$("prof").onchange = async () => {
+  await loadProfile($("prof").value); cmp = { from: null, to: null };
+  await Promise.all([loadPrices(), loadTargets()]); await loadChars(); render();
+};
+$("page").addEventListener("submit", async e => {
+  if (e.target.id !== "tgForm") return;
+  e.preventDefault();
+  const kind = $("tgKind").value, target = Number($("tgNum").value);
+  let key = null;
+  if (kind === "item") {
+    const v = $("tgItem").value.trim(), m = v.match(/([A-Za-z0-9_-]+\.[A-Za-z0-9_.-]+)\s*$/);
+    key = m ? m[1] : null;
+    if (!key) { $("tgNote").textContent = "Pick an item from the list, or type its type like Base.Axe."; return; }
+  } else if (kind === "category") key = $("tgCat").value;
+  else key = $("tgValCat").value || null;
+  if (!(target > 0)) return;
+  const next = targets.filter(t => tKey(t) !== `${kind}|${key ?? ""}`).concat([{ kind, key, target }]);
+  await saveTargets(next, "Target saved");
+});
 $("page").addEventListener("click", async e => {
+  const tb = e.target.closest("[data-tab]");
+  if (tb) { tab = tb.dataset.tab; return render(); }
+  const del = e.target.closest("[data-tgdel]");
+  if (del) return saveTargets(targets.filter(t => tKey(t) !== del.dataset.tgdel), "Target removed");
   const s = e.target.closest("[data-sort]");
   if (s) { const k = s.dataset.sort; sort = sort.key === k ? { key: k, dir: -sort.dir } : { key: k, dir: k === "name" ? 1 : -1 }; return render(); }
   if (e.target.closest("[data-copy]")) return copyText(FOLDER);
@@ -281,6 +487,15 @@ $("page").addEventListener("input", e => {
   render(); const n = $("q"); n.focus(); n.setSelectionRange(pos, pos);
 });
 $("page").addEventListener("change", async e => {
+  if (e.target.id === "tgKind") return syncTargetForm();
+  if (e.target.dataset.tgset) {
+    const v = Number(e.target.value); if (!(v > 0)) return;
+    return saveTargets(targets.map(t => (tKey(t) === e.target.dataset.tgset ? { ...t, target: v } : t)), "Target updated");
+  }
+  if (e.target.id === "cmpFrom" || e.target.id === "cmpTo") {
+    cmp = { from: $("cmpFrom").value, to: $("cmpTo").value };
+    await loadHistory(); return render();
+  }
   if (e.target.id === "atmPct") {
     const v = Number(e.target.value);
     if (!(e.target.value !== "" && v >= 0 && v <= 10000)) return;
@@ -300,8 +515,10 @@ $("page").addEventListener("change", async e => {
   if (!me) return message("Sign in to see your stockroom. Use <b>Log in with Discord</b> at the top right.");
   try {
     const m = await api("GET", "/api/markets");
-    markets = m.markets; choice = m.choice; sellers = m.sellerNames || []; setEconomy();
-    await Promise.all([loadPrices(), loadChars()]);
+    markets = m.markets; choice = m.choice; sellers = m.sellerNames || [];
+    await loadProfile();
+    await Promise.all([loadPrices(), loadTargets()]);
+    await loadChars();
   } catch (e) { return message(esc(e.message)); }
   render();
 })();

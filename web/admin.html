@@ -23,6 +23,27 @@
 </header>
 <main class="dash">
   <div class="dash-sections" id="dash"><p class="muted">Loading…</p></div>
+  <section class="panel" id="serverPanel" hidden>
+    <h2>Servers <span class="n" id="serverCount">0</span> <button id="srvAdd" class="primary">Add server…</button></h2>
+    <p class="muted-note">A server is a preset users pick when they make a profile: its mods (copied into the new profile once), the
+      marketplace it prices from (with that marketplace's Server Economy settings) and the services the editor offers for it.</p>
+    <div id="serverTable"></div>
+    <form id="srvEdit" class="srv-edit" hidden autocomplete="off">
+      <h3 id="srvEditTitle">Add a server</h3>
+      <div class="srv-grid">
+        <label>Name <input type="text" id="sName" maxlength="80" required placeholder="OneLife"></label>
+        <label>Marketplace <select id="sMarket"></select></label>
+        <label class="wide">Description <input type="text" id="sDesc" maxlength="500" placeholder="e.g. Hardcore roleplay, build 42"></label>
+        <label class="chk"><input type="checkbox" id="sStock"> Stockroom service</label>
+        <label class="chk"><input type="checkbox" id="sEnabled" checked> Offered to users</label>
+      </div>
+      <div class="srv-mods"><b>Mods</b> <span id="sMods"></span>
+        <button type="button" id="sUseMine">Use the mods of my open profile</button>
+        <button type="button" id="sNoMods">No mods</button></div>
+      <p class="muted-note" id="sNote"></p>
+      <div class="acts"><button type="button" id="sCancel">Cancel</button><button class="primary" id="sSave">Save</button></div>
+    </form>
+  </section>
   <section class="panel" id="marketPanel" hidden>
     <h2>Marketplaces <span class="n" id="marketCount">0</span></h2>
     <form class="market-add" id="marketForm">
@@ -92,7 +113,7 @@ async function getJson(url, opts) {
 
 function message(html) {
   $("dash").innerHTML = `<div class="panel"><div class="empty">${html}</div></div>`;
-  $("marketPanel").hidden = true;
+  $("marketPanel").hidden = true; $("serverPanel").hidden = true;
   $("btnRefresh").hidden = true;
 }
 
@@ -237,6 +258,72 @@ $("marketForm").addEventListener("submit", async ev => {
     $("mNote").textContent = e.message; $("mNote").classList.add("err");
   } finally { $("mAdd").disabled = false; }
 });
+// ---- servers: presets for profiles
+let servers = [], srvEditing = null, srvMods = null, srvConfirmDelete = null;
+function renderServers() {
+  $("serverCount").textContent = servers.length;
+  $("serverTable").innerHTML = !servers.length ? '<div class="empty">No servers yet. Add one so users can make a profile on it.</div>'
+    : `<table class="grid"><thead><tr><th>Name</th><th>Marketplace</th><th>Services</th><th class="num">Mods</th><th>Offered</th><th></th></tr></thead><tbody>
+    ${servers.map(s => `<tr><td><b>${esc(s.name)}</b>${s.description ? `<div class="muted">${esc(s.description)}</div>` : ""}</td>
+      <td>${s.marketplace ? esc(s.marketplace.name) : '<span class="muted">None</span>'}</td>
+      <td>${s.services.length ? s.services.map(x => x === "stockroom" ? "Stockroom" : esc(x)).join(", ") : '<span class="muted">None</span>'}</td>
+      <td class="num">${s.modCount.toLocaleString()}</td><td>${s.enabled ? "Yes" : '<span class="muted">No</span>'}</td>
+      <td class="acts"><button data-sedit="${esc(s.id)}">Edit…</button>
+        <button data-sdel="${esc(s.id)}" class="${srvConfirmDelete === s.id ? "danger" : ""}">${srvConfirmDelete === s.id ? "Remove? Profiles keep working" : "Remove"}</button></td></tr>`).join("")}
+    </tbody></table>`;
+}
+async function refreshServers() {
+  try { servers = (await getJson("/api/admin/servers")).servers; $("serverPanel").hidden = false; renderServers(); } catch { /* not an admin */ }
+}
+function showMods() { $("sMods").textContent = srvMods == null ? "(unchanged)" : srvMods.length.toLocaleString() + " mods"; }
+async function editServer(id) {
+  srvEditing = id; srvMods = null;
+  const s = id ? await getJson(`/api/servers/${id}`) : null;
+  $("srvEditTitle").textContent = s ? `Edit ${s.name}` : "Add a server";
+  $("sName").value = s ? s.name : ""; $("sDesc").value = s ? s.description : "";
+  $("sMarket").innerHTML = '<option value="">None</option>' + markets.map(m => `<option value="${esc(m.id)}">${esc(m.name)}</option>`).join("");
+  $("sMarket").value = s && s.marketplace ? s.marketplace.id : "";
+  $("sStock").checked = s ? s.services.includes("stockroom") : false;
+  $("sEnabled").checked = s ? s.enabled : true;
+  srvMods = s ? s.mods : [];
+  showMods(); $("sNote").textContent = ""; $("sNote").classList.remove("err");
+  $("srvEdit").hidden = false; $("sName").focus();
+}
+$("srvAdd").onclick = () => editServer(null);
+$("sCancel").onclick = () => { $("srvEdit").hidden = true; };
+$("sNoMods").onclick = () => { srvMods = []; showMods(); };
+// The admin's open profile in the editor (this browser): its mods become the server's.
+$("sUseMine").onclick = async () => {
+  let id = null; try { id = localStorage.getItem("bcedit.set.v1"); } catch { /* storage unavailable */ }
+  if (!id) { $("sNote").textContent = "Open the editor with the profile whose mods you want first."; return; }
+  try {
+    const p = await getJson(`/api/sets/${encodeURIComponent(id)}`);
+    srvMods = p.mods; showMods();
+    $("sNote").textContent = `Took ${p.mods.length.toLocaleString()} mods from your profile "${p.name}". Save to keep them.`;
+  } catch (e) { $("sNote").textContent = e.message; }
+};
+$("srvEdit").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const body = { name: $("sName").value, description: $("sDesc").value, marketplaceId: $("sMarket").value || null,
+    services: $("sStock").checked ? ["stockroom"] : [], enabled: $("sEnabled").checked, ...(srvMods ? { mods: srvMods } : {}) };
+  try {
+    await getJson(srvEditing ? `/api/admin/servers/${srvEditing}` : "/api/admin/servers", {
+      method: srvEditing ? "PATCH" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    $("srvEdit").hidden = true; $("updated").textContent = `Saved ${body.name}.`;
+    await refreshServers();
+  } catch (e) { $("sNote").textContent = e.message; $("sNote").classList.add("err"); }
+});
+$("serverTable").addEventListener("click", async ev => {
+  const ed = ev.target.closest("[data-sedit]"), del = ev.target.closest("[data-sdel]");
+  if (ed) return editServer(ed.dataset.sedit);
+  if (del) {
+    if (srvConfirmDelete !== del.dataset.sdel) { srvConfirmDelete = del.dataset.sdel; renderServers(); return; }
+    srvConfirmDelete = null;
+    try { await getJson(`/api/admin/servers/${del.dataset.sdel}`, { method: "DELETE" }); } catch (e) { $("updated").textContent = e.message; }
+    await refreshServers();
+  }
+});
+
 // ---- a marketplace's server settings
 let ecoId = null;
 function ecoFound() {
@@ -298,7 +385,7 @@ async function refresh() {
   try {
     data = await getJson("/api/admin/overview");
     render();
-    refreshMarkets();
+    refreshMarkets(); refreshServers();
   } catch (e) {
     if (e.status === 401) return message(`Sign in to see the dashboard. Use <b>Log in with Discord</b> at the top right, then come back here.`);
     if (e.status === 403) return message("Admins only. Your account doesn't have access to this page.");

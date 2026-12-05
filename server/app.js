@@ -10,6 +10,7 @@ import { createCatalogRouter } from "./catalog.js";
 import { createImportsRouter } from "./imports.js";
 import { createMarketRouter } from "./market.js";
 import { createStockroomRouter } from "./stockroom.js";
+import { createServersRouter } from "./servers.js";
 import { createSteam } from "./steam.js";
 import { createSetsRouter } from "./sets.js";
 
@@ -59,6 +60,7 @@ export function createApp({ pool, config, fetchImpl }) {
   app.use("/api/sets", createSetsRouter({ pool, requireUser: auth.requireUser }));
   app.use("/api/stockroom", createStockroomRouter({ pool, requireUser: auth.requireUser }));
   app.use("/api", createMarketRouter({ pool, requireUser: auth.requireUser, config }));
+  app.use("/api", createServersRouter({ pool, requireUser: auth.requireUser }));
   app.use("/api/admin", createAdminRouter({ pool, requireUser: auth.requireUser, config }));
   const steam = createSteam({ apiBase: config.steamApiBase, communityBase: config.steamCommunityBase, ...(fetchImpl ? { fetchImpl } : {}) });
   app.use("/api", createImportsRouter({ pool, requireUser: auth.requireUser, steam }));

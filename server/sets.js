@@ -2,9 +2,12 @@
 // all reads and writes to the signed-in user's rows. The user id comes from the session only.
 //
 //   GET    /api/sets          list my setups
-//   POST   /api/sets          create one       { name, overrides, definitions, blacklist, mods }
+//   POST   /api/sets          create one       { name, overrides, definitions, blacklist, mods, serverId?, playerName? }
 //   GET    /api/sets/:id      read one
-//   PUT    /api/sets/:id      replace contents { name?, overrides, definitions, blacklist, mods?, version }
+//   PUT    /api/sets/:id      replace contents { name?, overrides, definitions, blacklist, mods?, serverId?, playerName?, version }
+//
+// A setup is a profile: one PZ account (playerName) on a game server (serverId, see servers.js), or on none.
+// Creating one on a server without a mod list copies the server's mods; after that the list is the profile's own.
 //
 // mods: catalog mod ids in load order (the base game is always included and isn't listed).
 //   DELETE /api/sets/:id      delete one
@@ -13,6 +16,7 @@
 // tab or device saved in between, instead of silently overwriting it.
 import express from "express";
 import { withUser } from "./db.js";
+import { serverMods } from "./servers.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LIMITS = { overrides: 60_000, definitions: 5_000, key: 200, name: 80, blacklist: 500, mods: 500 };
@@ -58,6 +62,18 @@ function cleanBody(body, { partial }) {
     }
     out.mods = body.mods;
   }
+  if (body.serverId !== undefined) {
+    if (body.serverId !== null && (typeof body.serverId !== "string" || !UUID.test(body.serverId))) {
+      throw new BadRequest("serverId must be a server id or null");
+    }
+    out.serverId = body.serverId;
+  }
+  if (body.playerName !== undefined) {
+    if (body.playerName !== null && (typeof body.playerName !== "string" || body.playerName.trim().length > 60 || /[\r\n\0]/.test(body.playerName))) {
+      throw new BadRequest("playerName must be up to 60 characters");
+    }
+    out.playerName = body.playerName === null || !body.playerName.trim() ? null : body.playerName.trim();
+  }
   out.overrides = cleanMap(body.overrides, "overrides", LIMITS.overrides, SAFE);
   out.definitions = cleanMap(body.definitions, "definitions", LIMITS.definitions, SAFE_VALUE);
   return out;
@@ -90,9 +106,26 @@ async function writeContents(db, setId, userId, overrides, definitions) {
   }
 }
 
+// The server a profile is on, as the editor needs it (null when none, or it was removed).
+async function serverOf(db, serverId) {
+  if (!serverId) return null;
+  const { rows } = await db.query(
+    `SELECT s.id, s.name, s.services, s.enabled, s.marketplace_id, m.name AS marketplace_name
+       FROM servers s LEFT JOIN marketplaces m ON m.id = s.marketplace_id WHERE s.id = $1`, [serverId]);
+  const s = rows[0];
+  return s ? { id: s.id, name: s.name, services: s.services, enabled: s.enabled,
+    marketplace: s.marketplace_id ? { id: s.marketplace_id, name: s.marketplace_name } : null } : null;
+}
+
+async function checkServer(db, serverId) {
+  if (!serverId) return;
+  const ok = await db.query("SELECT 1 FROM servers WHERE id = $1 AND enabled", [serverId]);
+  if (!ok.rowCount) throw new BadRequest("No such server");
+}
+
 async function readSet(db, id) {
   const { rows } = await db.query(
-    "SELECT id, name, blacklist, version, created_at, updated_at FROM category_sets WHERE id = $1", [id]);
+    "SELECT id, name, blacklist, version, created_at, updated_at, server_id, player_name FROM category_sets WHERE id = $1", [id]);
   if (!rows[0]) return null;
   const o = await db.query("SELECT item, category FROM overrides WHERE set_id = $1", [id]);
   const d = await db.query("SELECT category_id, display_name FROM custom_categories WHERE set_id = $1", [id]);
@@ -104,6 +137,7 @@ async function readSet(db, id) {
     overrides: Object.fromEntries(o.rows.map(r => [r.item, r.category])),
     definitions: Object.fromEntries(d.rows.map(r => [r.category_id, r.display_name])),
     mods: m.rows.map(r => r.mod_id),
+    playerName: s.player_name, server: await serverOf(db, s.server_id),
   };
 }
 
@@ -114,7 +148,7 @@ export function createSetsRouter({ pool, requireUser }) {
   const run = handler => async (req, res, next) => {
     try { await handler(req, res); } catch (err) {
       if (err instanceof BadRequest) return res.status(400).json({ error: "invalid", message: err.message });
-      if (err.code === "23505") return res.status(409).json({ error: "name_taken", message: "You already have a setup with that name" });
+      if (err.code === "23505") return res.status(409).json({ error: "name_taken", message: "You already have a profile with that name" });
       next(err);
     }
   };
@@ -125,23 +159,26 @@ export function createSetsRouter({ pool, requireUser }) {
 
   router.get("/", run(async (req, res) => {
     const sets = await withUser(pool, req.user.id, db => db.query(
-      `SELECT s.id, s.name, s.version, s.updated_at,
+      `SELECT s.id, s.name, s.version, s.updated_at, s.player_name, s.server_id, sv.name AS server_name,
               (SELECT count(*) FROM overrides o WHERE o.set_id = s.id)::int AS override_count,
               (SELECT count(*) FROM custom_categories c WHERE c.set_id = s.id)::int AS definition_count,
               (SELECT count(*) FROM set_mods sm WHERE sm.set_id = s.id)::int AS mod_count
-         FROM category_sets s ORDER BY s.updated_at DESC`));
+         FROM category_sets s LEFT JOIN servers sv ON sv.id = s.server_id ORDER BY s.updated_at DESC`));
     res.json(sets.rows.map(r => ({ id: r.id, name: r.name, version: r.version, updatedAt: r.updated_at,
+      playerName: r.player_name, server: r.server_id ? { id: r.server_id, name: r.server_name } : null,
       overrideCount: r.override_count, definitionCount: r.definition_count, modCount: r.mod_count })));
   }));
 
   router.post("/", run(async (req, res) => {
     const b = cleanBody(req.body, { partial: false });
     const set = await withUser(pool, req.user.id, async db => {
+      await checkServer(db, b.serverId);
       const { rows } = await db.query(
-        "INSERT INTO category_sets (user_id, name, blacklist) VALUES ($1, $2, COALESCE($3, 'Lore')) RETURNING id",
-        [req.user.id, b.name, b.blacklist ?? null]);
+        "INSERT INTO category_sets (user_id, name, blacklist, server_id, player_name) VALUES ($1, $2, COALESCE($3, 'Lore'), $4, $5) RETURNING id",
+        [req.user.id, b.name, b.blacklist ?? null, b.serverId ?? null, b.playerName ?? null]);
       await writeContents(db, rows[0].id, req.user.id, b.overrides, b.definitions);
-      await writeMods(db, rows[0].id, req.user.id, b.mods || []);
+      // On a server and no list given: the server's mods, copied once.
+      await writeMods(db, rows[0].id, req.user.id, b.mods ?? (b.serverId ? await serverMods(db, b.serverId) : []));
       return readSet(db, rows[0].id);
     });
     res.status(201).json(set);
@@ -163,12 +200,16 @@ export function createSetsRouter({ pool, requireUser }) {
     }
     const b = cleanBody(req.body, { partial: true });
     const result = await withUser(pool, req.user.id, async db => {
+      if (b.serverId) await checkServer(db, b.serverId);
       const upd = await db.query(
         `UPDATE category_sets
             SET name = COALESCE($3, name), blacklist = COALESCE($4, blacklist),
+                server_id = CASE WHEN $5 THEN $6::uuid ELSE server_id END,
+                player_name = CASE WHEN $7 THEN $8 ELSE player_name END,
                 version = version + 1, updated_at = now()
           WHERE id = $1 AND version = $2
-          RETURNING id`, [id, req.body.version, b.name ?? null, b.blacklist ?? null]);
+          RETURNING id`, [id, req.body.version, b.name ?? null, b.blacklist ?? null,
+        "serverId" in b, b.serverId ?? null, "playerName" in b, b.playerName ?? null]);
       if (!upd.rowCount) {
         const exists = await db.query("SELECT version FROM category_sets WHERE id = $1", [id]);
         return exists.rowCount ? { conflict: exists.rows[0].version } : null;
