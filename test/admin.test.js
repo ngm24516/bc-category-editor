@@ -96,6 +96,61 @@ describe("admin dashboard", () => {
     assert.deepEqual((await (await api(admin, "GET", "/api/admin/overview")).json()).failed, []);
   });
 
+  test("summary overview: counts and the last 14 days, no long lists", async () => {
+    const o = await (await api(admin, "GET", "/api/admin/overview?summary=1")).json();
+    assert.deepEqual(o.queue, []); assert.deepEqual(o.recent, []);
+    assert.equal(o.counts.users, 2); assert.equal(o.counts.activeUsers7d, 2); assert.equal(o.counts.failing, 1);
+    assert.equal(o.daily.length, 14);
+    const today = o.daily.at(-1);
+    assert.deepEqual([today.done, today.failed], [1, 1]);
+    assert.equal(o.failed.length, 1);
+  });
+
+  test("jobs a page at a time, with search and filters", async () => {
+    // 30 more finished imports, so history spans pages.
+    await pool.query(`INSERT INTO import_jobs (workshop_id, reason, title, status, finished_at)
+                      SELECT (3000000000 + g)::text, 'update', 'Bulk ' || g, 'done', now() - g * interval '1 minute' FROM generate_series(1, 30) g`);
+    const p1 = await (await api(admin, "GET", "/api/admin/jobs?view=history&limit=10")).json();
+    assert.deepEqual([p1.total, p1.page, p1.limit, p1.pages, p1.items.length], [32, 1, 10, 4, 10]);
+    const p4 = await (await api(admin, "GET", "/api/admin/jobs?view=history&limit=10&page=4")).json();
+    assert.equal(p4.items.length, 2);
+    const ids = new Set();
+    for (let page = 1; page <= 4; page++) for (const j of (await (await api(admin, "GET", `/api/admin/jobs?view=history&limit=10&page=${page}`)).json()).items) ids.add(j.id);
+    assert.equal(ids.size, 32, "pages don't overlap or skip");
+    const failed = await (await api(admin, "GET", "/api/admin/jobs?view=history&status=failed")).json();
+    assert.deepEqual(failed.items.map(j => j.title), ["Broken mod"]);
+    const q = await (await api(admin, "GET", "/api/admin/jobs?view=history&q=build%2042")).json();
+    assert.deepEqual(q.items.map(j => j.title), ["Broken mod"], "searches the error too");
+    const pct = await (await api(admin, "GET", "/api/admin/jobs?view=history&q=%25")).json();
+    assert.equal(pct.total, 0, "% is searched for literally");
+    const queue = await (await api(admin, "GET", "/api/admin/jobs?view=queue")).json();
+    assert.deepEqual(queue.items.map(j => j.title), ["Queued mod", "Updating mod"]);
+    assert.equal((await api(admin, "GET", "/api/admin/jobs?view=nope")).status, 400);
+    assert.equal((await api(admin, "GET", "/api/admin/jobs?view=history&status=nope")).status, 400);
+    const big = await (await api(admin, "GET", "/api/admin/jobs?view=history&limit=5000&page=-3")).json();
+    assert.deepEqual([big.limit, big.page], [100, 1], "limits are clamped");
+  });
+
+  test("runs and users a page at a time; users are accounts only", async () => {
+    const runs = await (await api(admin, "GET", "/api/admin/runs?kind=import")).json();
+    assert.deepEqual([runs.total, runs.items[0].kind], [1, "import"]);
+    assert.equal((await api(admin, "GET", "/api/admin/runs?kind=nope")).status, 400);
+    const users = await (await api(admin, "GET", "/api/admin/users")).json();
+    assert.equal(users.total, 2);
+    const a = (await (await api(admin, "GET", "/api/admin/users?q=ali")).json()).items;
+    assert.deepEqual(a.map(u => [u.username, u.role, u.imports, u.sessions]), [["alice", "user", 3, 1]]);
+    assert.deepEqual(Object.keys(a[0]).sort(), ["avatarUrl", "createdAt", "discordId", "displayName", "id", "imports", "lastLoginAt", "role", "sessions", "username"]);
+    const admins = await (await api(admin, "GET", "/api/admin/users?role=admin")).json();
+    assert.equal(admins.total, 1); assert.equal(admins.items[0].role, "admin");
+  });
+
+  test("the paged lists are admins only", async () => {
+    for (const path of ["/api/admin/jobs?view=history", "/api/admin/runs", "/api/admin/users"]) {
+      assert.equal((await api(null, "GET", path)).status, 401, path);
+      assert.equal((await api(alice, "GET", path)).status, 403, path);
+    }
+  });
+
   test("the /admin page is served", async () => {
     const r = await fetch(h.appUrl + "/admin");
     assert.equal(r.status, 200);

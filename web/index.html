@@ -10,6 +10,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Albert+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="app.css">
 <script src="account-menu.js"></script>
+<script src="modal-x.js"></script>
 <script src="stockroom-codec.js"></script>
 <script src="atm.js"></script>
 <script src="item-card.js"></script>
@@ -138,7 +139,7 @@
         <label for="setvServer">Server</label><select id="setvServer"></select>
         <label for="setvPlayer">Player name</label><input type="text" id="setvPlayer" maxlength="60" placeholder="Your name in the game">
         <label for="setvName">Profile name</label><input type="text" id="setvName" maxlength="80">
-        <div class="acts"><button type="button" id="setvDelete" class="danger">Delete profile…</button><span class="spacer"></span><button type="submit" class="primary">Save</button></div>
+        <div class="acts"><button type="button" id="setvDelete" class="danger">Delete profile…</button><button type="button" id="setvNew">+ New profile…</button><span class="spacer"></span><button type="submit" class="primary">Save</button></div>
       </form>
     </section>
     <section class="setv-card" id="setvMarket">
@@ -1567,11 +1568,16 @@ const Settings = (() => {
   window.addEventListener("hashchange", () => { if (location.hash === "#settings") open(); else if (location.hash === "#market") Market.focus(); else if (isOpen()) close(); });
   $("btnSave2").onclick = () => $("btnSave").click();
   $("setvDelete").onclick = () => Account.deleteCurrent();
+  $("setvNew").onclick = () => Account.openProfile(true);
   $("setvForm").onsubmit = async e => {
     e.preventDefault();
     const p = Account.profile(); if (!p) return;
+    // "You sell as" follows a renamed player: the old player name in it becomes the new one.
+    const player = $("setvPlayer").value.trim() || null, old = p.playerName || null;
+    let sellerNames;
+    if (player !== old && old) sellerNames = [...new Set((p.sellerNames || []).map(n => (n === old ? player : n)).filter(Boolean))];
     const r = await Account.patchSettings({ name: $("setvName").value.trim() || p.name, serverId: $("setvServer").value || null,
-      playerName: $("setvPlayer").value.trim() || null });
+      playerName: player, ...(sellerNames ? { sellerNames } : {}) });
     if (r) { Account.profileSettings(Account.profile()); toast("Profile saved"); }
   };
   return { open, close, render, renderSummary, isOpen };
@@ -1644,7 +1650,8 @@ const Account = (() => {
   const profLabel = x => x.name + (x.server && !x.name.toLowerCase().includes(x.server.name.toLowerCase()) ? " · " + x.server.name : "");
   function fillSelect() {
     const sel = $("setSel");
-    sel.innerHTML = sets.map(x => '<option value="' + esc(x.id) + '">' + esc(profLabel(x)) + '</option>').join("");
+    sel.innerHTML = sets.map(x => '<option value="' + esc(x.id) + '">' + esc(profLabel(x)) + '</option>').join("") +
+      '<option disabled>──────────</option><option value="__new">+ New profile…</option>';
     if (cur) sel.value = cur.id;
   }
   function remember(id) { try { localStorage.setItem(SET_KEY, id); } catch (e) { /* storage unavailable */ } }
@@ -1767,8 +1774,10 @@ const Account = (() => {
     AccountMenu.mount($("userMenu"), me.data, {
       items: [
         { label: "Profile settings…", onClick: () => Settings.open() },
+        { label: "New profile…", onClick: () => openProfile(true) },
         { label: "Mods and imports…", onClick: () => $("btnMods").click() },
-        { label: () => ServerMenu.name() || "Server", sub: () => (ServerMenu.name() ? "Server" : "No server for this profile"), items: [
+        // Only for a profile tied to a server (in Profile settings).
+        { label: () => ServerMenu.name(), sub: "Server", show: () => !!ServerMenu.name(), items: [
           { label: "Marketplace", sub: () => "Prices from " + Market.name(), onClick: () => Market.focus() },
           { label: "Stockroom", sub: "Safehouse inventory, changes and targets", href: "/stockroom", show: () => ServerMenu.has("stockroom") },
         ] },
@@ -1837,7 +1846,11 @@ const Account = (() => {
     }
   }
 
-  $("setSel").onchange = e => switchTo(e.target.value);
+  $("setSel").onchange = e => {
+    if (e.target.value !== "__new") return switchTo(e.target.value);
+    if (cur) e.target.value = cur.id;
+    openProfile(true);
+  };
 
   // ---- the profile window: details of this profile, or a new one
   let servers = null, creating = false;
@@ -1917,7 +1930,7 @@ const Account = (() => {
       // Its price settings: only what differs from the server's goes on the profile.
       const sv = servers.find(x => x.id === serverId), m = Market.list().find(x => sv && sv.marketplace && x.id === sv.marketplace.id);
       const serverPct = m && m.economySettings && m.economySettings.SellValuePercent, pct = Number($("profAtm").value);
-      const sellerNames = $("profSellers").value.split(",").map(x => x.trim()).filter(x => x && x !== playerName).slice(0, 10);
+      const sellerNames = [...new Set($("profSellers").value.split(",").map(x => x.trim()).filter(Boolean))].slice(0, 10);
       const settings = { marketplaceId: $("profMarket").value || null, sellerNames,
         economy: $("profAtm").value !== "" && pct >= 0 && pct !== (serverPct != null ? serverPct : null) ? { SellValuePercent: pct } : null };
       const r = await call("PATCH", "/api/sets/" + made.id + "/settings", settings);
@@ -1965,7 +1978,8 @@ const Market = (() => {
   const serverMkt = () => (prof ? known(prof.serverMarketplaceId) : null);
   const eff = () => (prof ? known(prof.marketplaceId) || serverMkt() : known(local));
   const sellers = () => (prof ? prof.sellerNames || [] : localSellers);
-  const allSellers = () => parseNames([prof && prof.playerName, ...sellers()].filter(Boolean).join(","));
+  // The names "You sell as": the profile's list, which starts out as the player name (an empty list means just that).
+  const allSellers = () => (prof ? (sellers().length ? sellers() : prof.playerName ? [prof.playerName] : []) : localSellers);
 
   // What you list right now (by your seller names), to mark items someone else now sells cheaper.
   async function loadMine() {
@@ -1981,7 +1995,7 @@ const Market = (() => {
   }
   async function setSellers(v) {
     const names = parseNames(v);
-    if (names.join(",") === sellers().join(",")) return;
+    if (names.join(",") === allSellers().join(",")) return;
     if (prof) { prof.sellerNames = names; await Account.patchSettings({ sellerNames: names }); }
     else { localSellers = names; try { localStorage.setItem(SELLERS_KEY, JSON.stringify(names)); } catch (e) { /* storage unavailable */ } }
     await loadMine(); applyFilters(); Settings.renderSummary();
@@ -2024,8 +2038,8 @@ const Market = (() => {
     $("marketSel").value = prof ? (known(prof.marketplaceId) && prof.marketplaceId !== sm ? prof.marketplaceId : "") : (known(local) || "");
     $("marketFrom").hidden = !sm;
     $("marketFrom").textContent = sm ? "Your server prices from " + smName + ". Pick another marketplace to use it for this profile instead." : "";
-    $("sellerNames").value = sellers().join(", ");
-    $("sellerHelp").textContent = prof && prof.playerName ? "Your player name (" + prof.playerName + ") always counts. Add other names you sell under, separated by commas." :
+    $("sellerNames").value = allSellers().join(", ");
+    $("sellerHelp").textContent = prof && prof.playerName ? "Starts as your player name. Add other names you sell under, separated by commas." :
       "The owner name on your listings (several: separate with commas).";
   }
 

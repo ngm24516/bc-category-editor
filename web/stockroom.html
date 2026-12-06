@@ -10,6 +10,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Albert+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="app.css">
 <script src="account-menu.js"></script>
+<script src="modal-x.js"></script>
 <script src="stockroom-codec.js"></script>
 <script src="atm.js"></script>
 <script src="item-card.js"></script>
@@ -83,7 +84,8 @@ function icon(ft, size = 28) {
 // ---- loading
 // MINE: what you list on the marketplace (by the seller names set in the editor): fullType -> [price, qty, owner, shop].
 let MINE = new Map(), sellers = [];
-const allSellers = () => [...new Set([profile && profile.playerName, ...(profile ? profile.sellerNames || [] : sellers)].filter(Boolean))];
+// "You sell as": the profile's list, which starts out as its player name (an empty list means just that).
+const allSellers = () => (profile ? ((profile.sellerNames || []).length ? profile.sellerNames : [profile.playerName].filter(Boolean)) : sellers);
 const undercut = ft => { const m = MINE.get(ft), p = PRICES && PRICES.get(ft); return !!(m && p && p[4] != null && p[4] < m[0]); };
 async function loadPrices() {
   PRICES = null; MINE = new Map();
@@ -620,7 +622,7 @@ $("page").addEventListener("change", async e => {
   AccountMenu.mount($("userMenu"), me, { items: [
     { label: "Category editor", href: "/" },
     { label: "Profile settings…", href: "/#settings" },
-    { label: () => (profile && profile.server ? profile.server.name : "Server"), sub: () => (profile && profile.server ? "Server" : "No server for this profile"), items: [
+    { label: () => profile.server.name, sub: "Server", show: () => !!(profile && profile.server), items: [
       { label: "Marketplace", sub: () => { const m = markets.find(x => x.id === mkt()); return m ? "Prices from " + m.name : "No prices yet"; }, href: "/#market" },
       { label: "Stockroom", sub: "Safehouse inventory, changes and targets", href: "/stockroom", show: () => offered() },
     ] },
