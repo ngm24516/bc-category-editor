@@ -99,6 +99,20 @@ describe("identity", () => {
     assert.equal((await api(s, "GET", "/api/me")).status, 401);
   });
 
+  test("after a logout, the next login shows Discord's screen so another account can be chosen", async () => {
+    const silent = await fetch(appUrl + "/auth/discord/login", { redirect: "manual" });
+    assert.equal(new URL(silent.headers.get("location")).searchParams.get("prompt"), "none");
+    const s = await login("code-alice");
+    const out = await api(s, "POST", "/auth/logout");
+    const flag = out.headers.getSetCookie().find(c => c.startsWith("bc_switch=1"));
+    assert.ok(flag, "logout leaves a switch flag");
+    const pick = await fetch(appUrl + "/auth/discord/login", { redirect: "manual", headers: { cookie: flag.split(";")[0] } });
+    assert.equal(new URL(pick.headers.get("location")).searchParams.get("prompt"), "consent");
+    assert.ok(pick.headers.getSetCookie().some(c => c.startsWith("bc_switch=;")), "the flag is used once");
+    const asked = await fetch(appUrl + "/auth/discord/login?switch=1", { redirect: "manual" });
+    assert.equal(new URL(asked.headers.get("location")).searchParams.get("prompt"), "consent");
+  });
+
   test("expired sessions are not accepted", async () => {
     const s = await login("code-alice");
     await pool.query("UPDATE sessions SET expires_at = now() - interval '1 minute'");
@@ -209,6 +223,15 @@ describe("authorization: users only ever see their own data", () => {
     assert.equal((await api(bob, "DELETE", `/api/sets/${aliceSet.id}`)).status, 404);
     const read = await (await api(alice, "GET", `/api/sets/${aliceSet.id}`)).json();
     assert.deepEqual(read.overrides, SAMPLE.overrides, "Alice's data is untouched");
+  });
+
+  test("deleting a profile only deletes it for that account, even with the same name", async () => {
+    const bobSet = await (await api(bob, "POST", "/api/sets", SAMPLE)).json();
+    const alice2 = await (await api(alice, "POST", "/api/sets", { ...SAMPLE, name: "Second" })).json();
+    assert.equal((await api(alice, "DELETE", `/api/sets/${aliceSet.id}`)).status, 204);
+    assert.equal((await api(bob, "GET", `/api/sets/${bobSet.id}`)).status, 200, "Bob's profile of the same name stays");
+    assert.deepEqual((await (await api(bob, "GET", "/api/sets")).json()).map(x => x.id), [bobSet.id]);
+    assert.deepEqual((await (await api(alice, "GET", "/api/sets")).json()).map(x => x.id), [alice2.id]);
   });
 
   test("in the database itself: row-level security hides other users' rows even from raw SQL", async () => {

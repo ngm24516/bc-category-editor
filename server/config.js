@@ -39,6 +39,9 @@ export function loadConfig(env = process.env) {
     cookies: {
       session: secure ? "__Host-bc_session" : "bc_session",
       state: secure ? "__Host-bc_oauth" : "bc_oauth",
+      // Set on logout: the next login shows Discord's screen (with its "Not you?" link) instead of silently
+      // signing back in as whoever is logged in to discord.com in this browser.
+      switched: secure ? "__Host-bc_switch" : "bc_switch",
     },
   };
 }

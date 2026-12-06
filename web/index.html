@@ -10,6 +10,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Albert+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="app.css">
 <script src="account-menu.js"></script>
+<script src="modal-x.js"></script>
 <script src="stockroom-codec.js"></script>
 <script src="atm.js"></script>
 <script src="item-card.js"></script>
@@ -138,7 +139,7 @@
         <label for="setvServer">Server</label><select id="setvServer"></select>
         <label for="setvPlayer">Player name</label><input type="text" id="setvPlayer" maxlength="60" placeholder="Your name in the game">
         <label for="setvName">Profile name</label><input type="text" id="setvName" maxlength="80">
-        <div class="acts"><button type="button" id="setvDelete" class="danger">Delete profile…</button><span class="spacer"></span><button type="submit" class="primary">Save</button></div>
+        <div class="acts"><button type="button" id="setvDelete" class="danger">Delete profile…</button><button type="button" id="setvNew">+ New profile…</button><span class="spacer"></span><button type="submit" class="primary">Save</button></div>
       </form>
     </section>
     <section class="setv-card" id="setvMarket">
@@ -1553,10 +1554,11 @@ const Settings = (() => {
   function renderSummary() {
     const p = Account.profile(), lines = [];
     if (p && p.server) lines.push("<b>" + esc(p.server.name) + "</b>" + (p.playerName ? " · " + esc(p.playerName) : ' · <span class="warn-txt">no player name</span>'));
-    lines.push("Prices: " + esc(Market.current() ? Market.name() : "none"));
+    const mk = ServerMenu.has("marketplace");
+    lines.push("Prices: " + esc(Market.current() ? Market.name() : mk ? "none" : "not offered on this server"));
     if (ATM.size) lines.push("ATM sell: " + esc(ATMCalc.sellPercent(ATM_SET, ATM_DEF)) + "%");
     const names = Market.sellers();
-    if (names.length) lines.push("Sells as: " + esc(names.join(", ")));
+    if (names.length && mk) lines.push("Sells as: " + esc(names.join(", ")));
     lines.push(MODLIST.length.toLocaleString() + " mods");
     $("profSumLines").innerHTML = lines.map(x => "<div>" + x + "</div>").join("");
   }
@@ -1567,11 +1569,16 @@ const Settings = (() => {
   window.addEventListener("hashchange", () => { if (location.hash === "#settings") open(); else if (location.hash === "#market") Market.focus(); else if (isOpen()) close(); });
   $("btnSave2").onclick = () => $("btnSave").click();
   $("setvDelete").onclick = () => Account.deleteCurrent();
+  $("setvNew").onclick = () => Account.openProfile(true);
   $("setvForm").onsubmit = async e => {
     e.preventDefault();
     const p = Account.profile(); if (!p) return;
+    // "You sell as" follows a renamed player: the old player name in it becomes the new one.
+    const player = $("setvPlayer").value.trim() || null, old = p.playerName || null;
+    let sellerNames;
+    if (player !== old && old) sellerNames = [...new Set((p.sellerNames || []).map(n => (n === old ? player : n)).filter(Boolean))];
     const r = await Account.patchSettings({ name: $("setvName").value.trim() || p.name, serverId: $("setvServer").value || null,
-      playerName: $("setvPlayer").value.trim() || null });
+      playerName: player, ...(sellerNames ? { sellerNames } : {}) });
     if (r) { Account.profileSettings(Account.profile()); toast("Profile saved"); }
   };
   return { open, close, render, renderSummary, isOpen };
@@ -1583,7 +1590,9 @@ const Settings = (() => {
 const ServerMenu = (() => {
   let prof = null;
   const server = () => (prof && prof.server && prof.server.enabled !== false ? prof.server : null);
-  const has = svc => { const sv = server(); return sv ? sv.services.includes(svc) : svc === "stockroom" && hasFeature("stockroom"); };
+  // A profile on a server gets the services that server offers. Without a server: the marketplace (any one you pick)
+  // and, with the Stockroom mod in the setup, Stockroom.
+  const has = svc => { const sv = server(); return sv ? sv.services.includes(svc) : svc === "marketplace" || (svc === "stockroom" && hasFeature("stockroom")); };
   function render() {
     const sv = server();
     $("srvMenu").hidden = !sv;
@@ -1592,8 +1601,9 @@ const ServerMenu = (() => {
     const item = (label, sub, attrs) => '<' + (attrs.href ? 'a href="' + esc(attrs.href) + '"' : 'button type="button" data-act="' + attrs.act + '"') +
       ' role="menuitem" class="srv-item"><span>' + label + '</span>' + (sub ? '<small>' + sub + '</small>' : "") + '</' + (attrs.href ? "a" : "button") + '>';
     let h = '<div class="srv-head"><b>' + esc(sv.name) + '</b><small>' + (prof.playerName ? "Playing as " + esc(prof.playerName) : "No player name yet") +
-      (sv.marketplace ? " · prices from " + esc(sv.marketplace.name) : "") + '</small></div>';
+      '</small></div>';
     const svc = [];
+    if (sv.services.includes("marketplace")) svc.push(item("Marketplace", "Prices, your listings and who undercuts them", { act: "market" }));
     if (sv.services.includes("stockroom")) svc.push(item("Stockroom", "Your safehouse inventory, its changes and targets", { href: "/stockroom" }));
     if (hasFeature("stockroom")) svc.push(item("Reset Stockroom books…", "Put Stockroom's books and magazines back in their default categories", { act: "books" }));
     if (svc.length) h += '<div class="srv-sec"><div class="srv-title">Services</div>' + svc.join("") + '</div>';
@@ -1610,6 +1620,7 @@ const ServerMenu = (() => {
     open(false);
     if (b.dataset.act === "books") $("stockModal").classList.add("on");
     if (b.dataset.act === "profile") Settings.open();
+    if (b.dataset.act === "market") Market.focus();
   };
   document.addEventListener("click", e => { if (!$("srvMenu").contains(e.target)) open(false); });
   $("srvMenu").addEventListener("keydown", e => { if (e.key === "Escape") { open(false); $("srvBtn").focus(); } });
@@ -1644,7 +1655,8 @@ const Account = (() => {
   const profLabel = x => x.name + (x.server && !x.name.toLowerCase().includes(x.server.name.toLowerCase()) ? " · " + x.server.name : "");
   function fillSelect() {
     const sel = $("setSel");
-    sel.innerHTML = sets.map(x => '<option value="' + esc(x.id) + '">' + esc(profLabel(x)) + '</option>').join("");
+    sel.innerHTML = sets.map(x => '<option value="' + esc(x.id) + '">' + esc(profLabel(x)) + '</option>').join("") +
+      '<option disabled>──────────</option><option value="__new">+ New profile…</option>';
     if (cur) sel.value = cur.id;
   }
   function remember(id) { try { localStorage.setItem(SET_KEY, id); } catch (e) { /* storage unavailable */ } }
@@ -1674,7 +1686,7 @@ const Account = (() => {
   function profileSettings(p) {
     ATM_USER = p.economy ? { ...p.economy } : {}; setEconomy(); showAtmSettings();
     Market.setProfile({ serverMarketplaceId: p.server && p.server.enabled !== false && p.server.marketplace ? p.server.marketplace.id : null,
-      marketplaceId: p.marketplaceId, playerName: p.playerName, sellerNames: p.sellerNames });
+      marketplaceId: p.marketplaceId, playerName: p.playerName, sellerNames: p.sellerNames, offered: ServerMenu.has("marketplace") });
     Settings.render();
   }
   // Saves some of the profile's settings (not its category choices; those save with save()).
@@ -1767,9 +1779,11 @@ const Account = (() => {
     AccountMenu.mount($("userMenu"), me.data, {
       items: [
         { label: "Profile settings…", onClick: () => Settings.open() },
+        { label: "New profile…", onClick: () => openProfile(true) },
         { label: "Mods and imports…", onClick: () => $("btnMods").click() },
-        { label: () => ServerMenu.name() || "Server", sub: () => (ServerMenu.name() ? "Server" : "No server for this profile"), items: [
-          { label: "Marketplace", sub: () => "Prices from " + Market.name(), onClick: () => Market.focus() },
+        // Only for a profile tied to a server (in Profile settings).
+        { label: () => ServerMenu.name(), sub: "Server", show: () => !!ServerMenu.name(), items: [
+          { label: "Marketplace", sub: () => "Prices from " + Market.name(), onClick: () => Market.focus(), show: () => ServerMenu.has("marketplace") },
           { label: "Stockroom", sub: "Safehouse inventory, changes and targets", href: "/stockroom", show: () => ServerMenu.has("stockroom") },
         ] },
         { label: "Admin dashboard", href: "/admin", show: me.data.role === "admin" },
@@ -1837,7 +1851,11 @@ const Account = (() => {
     }
   }
 
-  $("setSel").onchange = e => switchTo(e.target.value);
+  $("setSel").onchange = e => {
+    if (e.target.value !== "__new") return switchTo(e.target.value);
+    if (cur) e.target.value = cur.id;
+    openProfile(true);
+  };
 
   // ---- the profile window: details of this profile, or a new one
   let servers = null, creating = false;
@@ -1851,7 +1869,8 @@ const Account = (() => {
     const sv = (servers || []).find(x => x.id === $("profServer").value);
     $("profServerHelp").innerHTML = !sv ? "No server: you choose the mods and marketplace yourself."
       : esc(sv.description ? sv.description + ". " : "") + sv.modCount.toLocaleString() + " mods" +
-        (sv.marketplace ? ", prices from " + esc(sv.marketplace.name) : "") + (sv.services.includes("stockroom") ? ", Stockroom" : "") + "." +
+        (sv.services.includes("marketplace") ? ", Marketplace" + (sv.marketplace ? " (prices from " + esc(sv.marketplace.name) + ")" : "") : "") +
+      (sv.services.includes("stockroom") ? ", Stockroom" : "") + "." +
         (creating ? " A new profile starts with the server's mods; you can change them afterwards." : "");
     if (creating && !$("profName").dataset.touched) suggestName();
     if (creating) newProfileDefaults(sv);
@@ -1860,6 +1879,8 @@ const Account = (() => {
   // start), and the ATM sell % (the server's, from its marketplace's settings).
   function newProfileDefaults(sv) {
     const list = Market.list(), smId = sv && sv.marketplace ? sv.marketplace.id : null;
+    const offered = !sv || sv.services.includes("marketplace");
+    for (const id of ["profMarket", "profSellers"]) { $(id).hidden = !offered; $(id).previousElementSibling.hidden = !offered; }
     $("profMarket").innerHTML = (smId ? '<option value="">' + esc(sv.marketplace.name) + " (the server's)</option>" : '<option value="">No prices</option>') +
       list.filter(m => m.id !== smId).map(m => '<option value="' + esc(m.id) + '">' + esc(m.name) + '</option>').join("");
     const m = list.find(x => x.id === smId), pct = m && m.economySettings && m.economySettings.SellValuePercent;
@@ -1917,7 +1938,7 @@ const Account = (() => {
       // Its price settings: only what differs from the server's goes on the profile.
       const sv = servers.find(x => x.id === serverId), m = Market.list().find(x => sv && sv.marketplace && x.id === sv.marketplace.id);
       const serverPct = m && m.economySettings && m.economySettings.SellValuePercent, pct = Number($("profAtm").value);
-      const sellerNames = $("profSellers").value.split(",").map(x => x.trim()).filter(x => x && x !== playerName).slice(0, 10);
+      const sellerNames = [...new Set($("profSellers").value.split(",").map(x => x.trim()).filter(Boolean))].slice(0, 10);
       const settings = { marketplaceId: $("profMarket").value || null, sellerNames,
         economy: $("profAtm").value !== "" && pct >= 0 && pct !== (serverPct != null ? serverPct : null) ? { SellValuePercent: pct } : null };
       const r = await call("PATCH", "/api/sets/" + made.id + "/settings", settings);
@@ -1963,9 +1984,11 @@ const Market = (() => {
   const parseNames = v => [...new Set(String(v).split(",").map(x => x.trim()).filter(Boolean))].slice(0, 10);
   const known = id => (id && markets.some(m => m.id === id) ? id : null);
   const serverMkt = () => (prof ? known(prof.serverMarketplaceId) : null);
-  const eff = () => (prof ? known(prof.marketplaceId) || serverMkt() : known(local));
+  // No prices at all when the profile's server doesn't offer the Marketplace service.
+  const eff = () => (prof ? (prof.offered === false ? null : known(prof.marketplaceId) || serverMkt()) : known(local));
   const sellers = () => (prof ? prof.sellerNames || [] : localSellers);
-  const allSellers = () => parseNames([prof && prof.playerName, ...sellers()].filter(Boolean).join(","));
+  // The names "You sell as": the profile's list, which starts out as the player name (an empty list means just that).
+  const allSellers = () => (prof ? (sellers().length ? sellers() : prof.playerName ? [prof.playerName] : []) : localSellers);
 
   // What you list right now (by your seller names), to mark items someone else now sells cheaper.
   async function loadMine() {
@@ -1981,7 +2004,7 @@ const Market = (() => {
   }
   async function setSellers(v) {
     const names = parseNames(v);
-    if (names.join(",") === sellers().join(",")) return;
+    if (names.join(",") === allSellers().join(",")) return;
     if (prof) { prof.sellerNames = names; await Account.patchSettings({ sellerNames: names }); }
     else { localSellers = names; try { localStorage.setItem(SELLERS_KEY, JSON.stringify(names)); } catch (e) { /* storage unavailable */ } }
     await loadMine(); applyFilters(); Settings.renderSummary();
@@ -2024,8 +2047,8 @@ const Market = (() => {
     $("marketSel").value = prof ? (known(prof.marketplaceId) && prof.marketplaceId !== sm ? prof.marketplaceId : "") : (known(local) || "");
     $("marketFrom").hidden = !sm;
     $("marketFrom").textContent = sm ? "Your server prices from " + smName + ". Pick another marketplace to use it for this profile instead." : "";
-    $("sellerNames").value = sellers().join(", ");
-    $("sellerHelp").textContent = prof && prof.playerName ? "Your player name (" + prof.playerName + ") always counts. Add other names you sell under, separated by commas." :
+    $("sellerNames").value = allSellers().join(", ");
+    $("sellerHelp").textContent = prof && prof.playerName ? "Starts as your player name. Add other names you sell under, separated by commas." :
       "The owner name on your listings (several: separate with commas).";
   }
 
@@ -2037,22 +2060,32 @@ const Market = (() => {
       data = await r.json();
     } catch (e) { return; }
     markets = data.markets;
-    $("setvMarketOff").hidden = !!markets.length;
+    showOffered();
     if (!markets.length) return;
     try { local = localStorage.getItem(KEY); } catch (e) { /* storage unavailable */ }
     try { const v = JSON.parse(localStorage.getItem(SELLERS_KEY) || "[]"); if (Array.isArray(v)) localSellers = parseNames(v.join(",")); } catch (e) { /* storage unavailable */ }
     $("sellerNames").onchange = () => setSellers($("sellerNames").value);
     $("marketSel").onchange = () => choose($("marketSel").value);
-    $("marketBox").hidden = false;
+    showOffered();
     showSource();
     await load();
+  }
+  // The marketplace part of Profile settings: there when the profile's server offers the service and a marketplace
+  // exists; otherwise a line saying why not.
+  function showOffered() {
+    const off = prof && prof.offered === false, p = Account.profile();
+    $("marketBox").hidden = off || !markets.length;
+    $("setvMarketOff").hidden = !off && !!markets.length;
+    $("setvMarketOff").textContent = off ? (p && p.server ? p.server.name : "This server") + " doesn't offer the Marketplace service, so this profile has no marketplace prices."
+      : "No marketplace has been added yet, so there are no prices to set up.";
   }
 
   // The profile opened (or its settings changed): { serverMarketplaceId, marketplaceId, playerName, sellerNames }.
   async function setProfile(p) {
-    const key = x => JSON.stringify(x && [x.serverMarketplaceId, x.marketplaceId, x.playerName, x.sellerNames]);
+    const key = x => JSON.stringify(x && [x.serverMarketplaceId, x.marketplaceId, x.playerName, x.sellerNames, x.offered]);
     if (key(p) === key(prof)) return;
     prof = p ? { ...p } : null;
+    showOffered();
     if (!markets.length) return;
     showSource(); await load();
   }

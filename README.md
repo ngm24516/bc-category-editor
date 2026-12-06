@@ -93,6 +93,19 @@ Browser ──► Azure Container Apps (one container, one origin)
   finished import with its worker log, and each importer run (`importer_runs`). Every mod whose latest import
   failed is listed with Retry and Retry all; admins also get Retry on failed imports in the editor's Mods dialog.
   Everyone else gets 403; the account menu at the top right links there for admins only.
+  Sections (sidebar, `#overview`, `#queue`, `#failed`, `#history`, `#runs`, `#servers`, `#markets`, `#users`): an
+  overview with KPI tiles, a 14-day imports chart and the schedule (`GET /api/admin/overview?summary=1`), and paged,
+  searchable tables (`GET /api/admin/jobs?view=…`, `/runs`, `/users`; `page`, `limit` 10–100). Users shows accounts
+  only; profiles and Stockroom stay behind row-level security.
+- **Server services** (`servers.services`, migration 019): `marketplace` (prices, undercut marks, the Marketplace
+  menu and settings for profiles on that server; the server's `marketplace_id` is the default source) and
+  `stockroom`. A profile without a server can pick any marketplace. Profile deletions are logged
+  (`profile_deleted` with user, Discord id and profile).
+- **Switching Discord accounts:** login normally uses `prompt=none`, so Discord signs in silently as whoever is logged
+  in to discord.com in that browser. After a logout (or `/auth/discord/login?switch=1`) the next login shows
+  Discord's screen instead, where the account can be checked or changed.
+- **Dialogs** (`web/modal-x.js`): every `.modal` gets an ✕ and Escape closes the top one, through the dialog's own
+  close or cancel button when it has one.
 - Signed out, the editor still works and keeps edits (and the chosen mods) in that browser only.
 
 ## Pipeline

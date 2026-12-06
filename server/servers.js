@@ -10,7 +10,7 @@
 import express from "express";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-export const SERVICES = ["stockroom"];
+export const SERVICES = ["stockroom", "marketplace"];
 const MAX_MODS = 500;
 
 const SERVERS_SQL = `

@@ -10,6 +10,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Albert+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="app.css">
 <script src="account-menu.js"></script>
+<script src="modal-x.js"></script>
 <script src="stockroom-codec.js"></script>
 <script src="atm.js"></script>
 <script src="item-card.js"></script>
@@ -54,7 +55,9 @@ let ATM_USER = {}, ATM_SET = {};
 const serverMarket = () => (profile && profile.server && profile.server.marketplace && markets.some(m => m.id === profile.server.marketplace.id) ? profile.server.marketplace.id : null);
 const knownMkt = id => (id && markets.some(m => m.id === id) ? id : null);
 // The profile's own choice, else its server's marketplace.
-const mkt = () => (profile ? knownMkt(profile.marketplaceId) || serverMarket() : knownMkt(choice));
+// The profile's server must offer the Marketplace service for there to be prices (no server: any marketplace).
+const marketOffered = () => !profile || !profile.server || profile.server.services.includes("marketplace");
+const mkt = () => (profile ? (marketOffered() ? knownMkt(profile.marketplaceId) || serverMarket() : null) : knownMkt(choice));
 const marketSettings = () => (markets.find(x => x.id === mkt()) || {}).economySettings || {};
 const setEconomy = () => { ATM_SET = { ...marketSettings(), ...ATM_USER }; };
 const atmRaw = ft => LOOK.raw[ft] || [LOOK.atm[ft], ""];   // versions before format 4 have only the value
@@ -83,7 +86,8 @@ function icon(ft, size = 28) {
 // ---- loading
 // MINE: what you list on the marketplace (by the seller names set in the editor): fullType -> [price, qty, owner, shop].
 let MINE = new Map(), sellers = [];
-const allSellers = () => [...new Set([profile && profile.playerName, ...(profile ? profile.sellerNames || [] : sellers)].filter(Boolean))];
+// "You sell as": the profile's list, which starts out as its player name (an empty list means just that).
+const allSellers = () => (profile ? ((profile.sellerNames || []).length ? profile.sellerNames : [profile.playerName].filter(Boolean)) : sellers);
 const undercut = ft => { const m = MINE.get(ft), p = PRICES && PRICES.get(ft); return !!(m && p && p[4] != null && p[4] < m[0]); };
 async function loadPrices() {
   PRICES = null; MINE = new Map();
@@ -620,8 +624,8 @@ $("page").addEventListener("change", async e => {
   AccountMenu.mount($("userMenu"), me, { items: [
     { label: "Category editor", href: "/" },
     { label: "Profile settings…", href: "/#settings" },
-    { label: () => (profile && profile.server ? profile.server.name : "Server"), sub: () => (profile && profile.server ? "Server" : "No server for this profile"), items: [
-      { label: "Marketplace", sub: () => { const m = markets.find(x => x.id === mkt()); return m ? "Prices from " + m.name : "No prices yet"; }, href: "/#market" },
+    { label: () => profile.server.name, sub: "Server", show: () => !!(profile && profile.server), items: [
+      { label: "Marketplace", sub: () => { const m = markets.find(x => x.id === mkt()); return m ? "Prices from " + m.name : "No prices yet"; }, href: "/#market", show: () => marketOffered() },
       { label: "Stockroom", sub: "Safehouse inventory, changes and targets", href: "/stockroom", show: () => offered() },
     ] },
     { label: "Admin dashboard", href: "/admin", show: !!me && me.role === "admin" },

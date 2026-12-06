@@ -66,7 +66,11 @@ export function createAuth({ pool, config, fetchImpl = fetch }) {
 
   router.get("/discord/login", (req, res) => {
     const state = randomToken();
-    res.setHeader("Set-Cookie", cookie(cookies.state, state, { maxAgeSeconds: 600, secure }));
+    // After a logout (or ?switch=1), ask Discord to show its authorize screen, so the account can be checked or
+    // changed. Otherwise prompt=none signs in silently as the Discord account this browser is logged in to.
+    const pick = !!parseCookies(req.headers.cookie)[cookies.switched] || req.query.switch === "1";
+    res.setHeader("Set-Cookie", [cookie(cookies.state, state, { maxAgeSeconds: 600, secure }),
+      ...(pick ? [cookie(cookies.switched, "", { maxAgeSeconds: 0, secure })] : [])]);
     const url = new URL(config.discord.authorizeUrl);
     url.search = new URLSearchParams({
       client_id: config.discord.clientId,
@@ -74,7 +78,7 @@ export function createAuth({ pool, config, fetchImpl = fetch }) {
       response_type: "code",
       scope: "identify",
       state,
-      prompt: "none",
+      prompt: pick ? "consent" : "none",
     }).toString();
     res.redirect(302, url.toString());
   });
@@ -138,7 +142,8 @@ export function createAuth({ pool, config, fetchImpl = fetch }) {
     try {
       const token = parseCookies(req.headers.cookie)[cookies.session];
       if (token) await pool.query("DELETE FROM sessions WHERE token_hash = $1", [sha256(token)]);
-      res.setHeader("Set-Cookie", cookie(cookies.session, "", { maxAgeSeconds: 0, secure }));
+      res.setHeader("Set-Cookie", [cookie(cookies.session, "", { maxAgeSeconds: 0, secure }),
+        cookie(cookies.switched, "1", { maxAgeSeconds: 30 * 86_400, secure })]);
       res.status(204).end();
     } catch (err) { next(err); }
   });
