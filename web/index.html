@@ -293,7 +293,7 @@
         <input type="number" id="profAtm" min="0" max="10000" step="1">
         <div class="help" id="profAtmHelp"></div>
       </div>
-      <label class="chk" id="profCopyRow"><input type="checkbox" id="profCopy" checked> Start with the category choices on screen</label>
+      <label class="chk" id="profCopyRow"><input type="checkbox" id="profCopy"> <span id="profCopyLabel">Copy the category choices from this profile</span></label>
       <div class="acts">
         <button type="button" id="setDelete" class="danger">Delete profile…</button>
         <span class="spacer"></span>
@@ -1905,7 +1905,11 @@ const Account = (() => {
     delete $("profName").dataset.touched;
     $("profTitle").textContent = isNew ? "New profile" : "Profile details";
     $("profSave").textContent = isNew ? "Create profile" : "Save";
-    $("profCopyRow").hidden = !isNew; $("profNewOnly").hidden = !isNew;
+    $("profCopyRow").hidden = !isNew || !cur; $("profNewOnly").hidden = !isNew;
+    // Each profile has its own Better Containers setup: a new one starts from Better Containers' defaults unless
+    // you ask to copy the current profile's categories, custom categories and blacklist.
+    $("profCopy").checked = false;
+    if (cur) $("profCopyLabel").textContent = 'Copy the category choices, custom categories and blacklist from "' + cur.name + '"';
     if (isNew) { $("profSellers").value = ""; delete $("profSellers").dataset.touched; delete $("profAtm").dataset.touched; }
     $("setDelete").hidden = isNew;
     $("setNew").parentElement.hidden = isNew;
@@ -1930,9 +1934,11 @@ const Account = (() => {
     const name = ($("profName").value.trim() || (playerName && serverId ? playerName + " on " + (servers.find(x => x.id === serverId) || {}).name : "") || "My profile").slice(0, 80);
     clearTimeout(timer); await save();
     if (creating) {
-      // On a server: the server's mods (copied now); the category choices on screen if asked.
-      const st = state(), body = { overrides: $("profCopy").checked ? st.overrides : {}, definitions: $("profCopy").checked ? st.definitions : {},
-        blacklist: st.blacklist, ...(serverId ? {} : { mods: st.mods }) };
+      // On a server: the server's mods (copied now). The Better Containers setup starts empty (defaults, blacklist
+      // "Lore") unless copying from the current profile was ticked.
+      const st = state(), copy = $("profCopy").checked;
+      const body = { overrides: copy ? st.overrides : {}, definitions: copy ? st.definitions : {}, ...(copy ? { blacklist: st.blacklist } : {}),
+        ...(serverId ? {} : { mods: st.mods }) };
       const made = await createSet(name, body, { serverId, playerName });
       if (!made) return;
       // Its price settings: only what differs from the server's goes on the profile.
