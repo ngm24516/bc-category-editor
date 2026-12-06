@@ -52,6 +52,9 @@ describe("servers and profiles", () => {
     assert.equal((await api(admin, "PATCH", `/api/admin/servers/${body.id}`, { mods: ["00000000-0000-0000-0000-000000000000"] })).status, 400);
     assert.equal((await addServer()).status, 409, "names are unique");
 
+    const svc = await (await api(admin, "PATCH", `/api/admin/servers/${body.id}`, { services: ["marketplace", "stockroom", "marketplace"] })).json();
+    assert.deepEqual(svc.services, ["marketplace", "stockroom"], "Marketplace is a service too; duplicates dropped");
+    assert.equal((await api(alice, "PATCH", `/api/admin/servers/${body.id}`, { services: [] })).status, 403, "admins only");
     const upd = await (await api(admin, "PATCH", `/api/admin/servers/${body.id}`, { mods: [m1], marketplaceId: null, enabled: false })).json();
     assert.deepEqual([upd.mods, upd.marketplace, upd.enabled], [[m1], null, false]);
     assert.deepEqual((await (await api(null, "GET", "/api/servers")).json()).servers, [], "disabled servers aren't offered");

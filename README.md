@@ -97,6 +97,10 @@ Browser ──► Azure Container Apps (one container, one origin)
   overview with KPI tiles, a 14-day imports chart and the schedule (`GET /api/admin/overview?summary=1`), and paged,
   searchable tables (`GET /api/admin/jobs?view=…`, `/runs`, `/users`; `page`, `limit` 10–100). Users shows accounts
   only; profiles and Stockroom stay behind row-level security.
+- **Server services** (`servers.services`, migration 019): `marketplace` (prices, undercut marks, the Marketplace
+  menu and settings for profiles on that server; the server's `marketplace_id` is the default source) and
+  `stockroom`. A profile without a server can pick any marketplace. Profile deletions are logged
+  (`profile_deleted` with user, Discord id and profile).
 - **Switching Discord accounts:** login normally uses `prompt=none`, so Discord signs in silently as whoever is logged
   in to discord.com in that browser. After a logout (or `/auth/discord/login?switch=1`) the next login shows
   Discord's screen instead, where the account can be checked or changed.

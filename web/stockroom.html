@@ -55,7 +55,9 @@ let ATM_USER = {}, ATM_SET = {};
 const serverMarket = () => (profile && profile.server && profile.server.marketplace && markets.some(m => m.id === profile.server.marketplace.id) ? profile.server.marketplace.id : null);
 const knownMkt = id => (id && markets.some(m => m.id === id) ? id : null);
 // The profile's own choice, else its server's marketplace.
-const mkt = () => (profile ? knownMkt(profile.marketplaceId) || serverMarket() : knownMkt(choice));
+// The profile's server must offer the Marketplace service for there to be prices (no server: any marketplace).
+const marketOffered = () => !profile || !profile.server || profile.server.services.includes("marketplace");
+const mkt = () => (profile ? (marketOffered() ? knownMkt(profile.marketplaceId) || serverMarket() : null) : knownMkt(choice));
 const marketSettings = () => (markets.find(x => x.id === mkt()) || {}).economySettings || {};
 const setEconomy = () => { ATM_SET = { ...marketSettings(), ...ATM_USER }; };
 const atmRaw = ft => LOOK.raw[ft] || [LOOK.atm[ft], ""];   // versions before format 4 have only the value
@@ -623,7 +625,7 @@ $("page").addEventListener("change", async e => {
     { label: "Category editor", href: "/" },
     { label: "Profile settings…", href: "/#settings" },
     { label: () => profile.server.name, sub: "Server", show: () => !!(profile && profile.server), items: [
-      { label: "Marketplace", sub: () => { const m = markets.find(x => x.id === mkt()); return m ? "Prices from " + m.name : "No prices yet"; }, href: "/#market" },
+      { label: "Marketplace", sub: () => { const m = markets.find(x => x.id === mkt()); return m ? "Prices from " + m.name : "No prices yet"; }, href: "/#market", show: () => marketOffered() },
       { label: "Stockroom", sub: "Safehouse inventory, changes and targets", href: "/stockroom", show: () => offered() },
     ] },
     { label: "Admin dashboard", href: "/admin", show: !!me && me.role === "admin" },

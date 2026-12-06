@@ -60,6 +60,7 @@
         <label>Name <input type="text" id="sName" maxlength="80" required placeholder="OneLife"></label>
         <label>Marketplace <select id="sMarket"></select></label>
         <label class="wide">Description <input type="text" id="sDesc" maxlength="500" placeholder="e.g. Hardcore roleplay, build 42"></label>
+        <label class="chk"><input type="checkbox" id="sMarketSvc"> Marketplace service</label>
         <label class="chk"><input type="checkbox" id="sStock"> Stockroom service</label>
         <label class="chk"><input type="checkbox" id="sEnabled" checked> Offered to users</label>
       </div>
@@ -535,7 +536,7 @@ function renderServers() {
     : `<table class="grid"><thead><tr><th>Name</th><th>Marketplace</th><th>Services</th><th class="num">Mods</th><th>Offered</th><th></th></tr></thead><tbody>
     ${servers.map(s => `<tr><td><b>${esc(s.name)}</b>${s.description ? `<div class="muted">${esc(s.description)}</div>` : ""}</td>
       <td>${s.marketplace ? esc(s.marketplace.name) : '<span class="muted">None</span>'}</td>
-      <td>${s.services.length ? s.services.map(x => x === "stockroom" ? "Stockroom" : esc(x)).join(", ") : '<span class="muted">None</span>'}</td>
+      <td>${s.services.length ? s.services.map(x => ({ stockroom: "Stockroom", marketplace: "Marketplace" })[x] || esc(x)).join(", ") : '<span class="muted">None</span>'}</td>
       <td class="num">${s.modCount.toLocaleString()}</td><td>${s.enabled ? "Yes" : '<span class="muted">No</span>'}</td>
       <td class="acts"><button data-sedit="${esc(s.id)}">Edit…</button>
         <button data-sdel="${esc(s.id)}" class="${srvConfirmDelete === s.id ? "danger" : ""}">${srvConfirmDelete === s.id ? "Remove? Profiles keep working" : "Remove"}</button></td></tr>`).join("")}
@@ -553,6 +554,7 @@ async function editServer(id) {
   $("sMarket").innerHTML = '<option value="">None</option>' + markets.map(m => `<option value="${esc(m.id)}">${esc(m.name)}</option>`).join("");
   $("sMarket").value = s && s.marketplace ? s.marketplace.id : "";
   $("sStock").checked = s ? s.services.includes("stockroom") : false;
+  $("sMarketSvc").checked = s ? s.services.includes("marketplace") : true;
   $("sEnabled").checked = s ? s.enabled : true;
   srvMods = s ? s.mods : [];
   showMods(); $("sNote").textContent = ""; $("sNote").classList.remove("err");
@@ -574,7 +576,7 @@ $("sUseMine").onclick = async () => {
 $("srvEdit").addEventListener("submit", async ev => {
   ev.preventDefault();
   const body = { name: $("sName").value, description: $("sDesc").value, marketplaceId: $("sMarket").value || null,
-    services: $("sStock").checked ? ["stockroom"] : [], enabled: $("sEnabled").checked, ...(srvMods ? { mods: srvMods } : {}) };
+    services: [...($("sMarketSvc").checked ? ["marketplace"] : []), ...($("sStock").checked ? ["stockroom"] : [])], enabled: $("sEnabled").checked, ...(srvMods ? { mods: srvMods } : {}) };
   try {
     await getJson(srvEditing ? `/api/admin/servers/${srvEditing}` : "/api/admin/servers", {
       method: srvEditing ? "PATCH" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });

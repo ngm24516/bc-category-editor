@@ -284,8 +284,10 @@ export function createSetsRouter({ pool, requireUser }) {
 
   router.delete("/:id", run(async (req, res) => {
     const id = idParam(req, res); if (!id) return;
-    const del = await withUser(pool, req.user.id, db => db.query("DELETE FROM category_sets WHERE id = $1", [id]));
+    const del = await withUser(pool, req.user.id, db => db.query("DELETE FROM category_sets WHERE id = $1 RETURNING name", [id]));
     if (!del.rowCount) return res.status(404).json({ error: "not_found" });
+    // A trail in the app's logs: which account deleted which profile (ids only, plus the profile's name).
+    console.info(JSON.stringify({ event: "profile_deleted", userId: req.user.id, discordId: req.user.discord_id, setId: id, name: del.rows[0].name }));
     res.status(204).end();
   }));
 
