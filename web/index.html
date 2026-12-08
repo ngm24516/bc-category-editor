@@ -293,7 +293,11 @@
         <input type="number" id="profAtm" min="0" max="10000" step="1">
         <div class="help" id="profAtmHelp"></div>
       </div>
-      <label class="chk" id="profCopyRow"><input type="checkbox" id="profCopy" checked> Start with the category choices on screen</label>
+      <div id="profFromRow" class="prof-new">
+        <label for="profFrom">Start from</label>
+        <select id="profFrom"></select>
+        <div class="help" id="profFromHelp"></div>
+      </div>
       <div class="acts">
         <button type="button" id="setDelete" class="danger">Delete profile…</button>
         <span class="spacer"></span>
@@ -1905,7 +1909,13 @@ const Account = (() => {
     delete $("profName").dataset.touched;
     $("profTitle").textContent = isNew ? "New profile" : "Profile details";
     $("profSave").textContent = isNew ? "Create profile" : "Save";
-    $("profCopyRow").hidden = !isNew; $("profNewOnly").hidden = !isNew;
+    $("profFromRow").hidden = !isNew || !sets.length; $("profNewOnly").hidden = !isNew;
+    // Each profile has its own Better Containers setup: a new one starts from Better Containers' defaults, or as a
+    // duplicate of one of your profiles.
+    $("profFrom").innerHTML = '<option value="">Better Containers\' defaults (a clean setup)</option>' +
+      (sets.length ? '<optgroup label="Duplicate a profile">' + sets.map(x => '<option value="' + esc(x.id) + '">' + esc(profLabel(x)) + '</option>').join("") + '</optgroup>' : "");
+    $("profFrom").value = "";
+    fromHelp();
     if (isNew) { $("profSellers").value = ""; delete $("profSellers").dataset.touched; delete $("profAtm").dataset.touched; }
     $("setDelete").hidden = isNew;
     $("setNew").parentElement.hidden = isNew;
@@ -1923,6 +1933,17 @@ const Account = (() => {
   $("profName").oninput = () => { $("profName").dataset.touched = "1"; };
   $("btnSetMenu").onclick = () => Settings.open();
   $("setNew").onclick = () => openProfile(true);
+  // What "Start from" will copy, given the server chosen for the new profile.
+  function fromHelp() {
+    const src = sets.find(x => x.id === $("profFrom").value);
+    if (!src) { $("profFromHelp").textContent = "No category choices or custom categories yet; blacklist \"Lore\"."; return; }
+    const same = (src.server ? src.server.id : null) === ($("profServer").value || null);
+    $("profFromHelp").textContent = "Copies its category choices, custom categories and blacklist" +
+      (same ? ", and its mods." : ". It's on " + (src.server ? src.server.name : "no server") + ", so its mods don't come along: this profile gets " +
+        ($("profServer").value ? "the server's mods." : "the base game only (add mods afterwards)."));
+  }
+  $("profFrom").addEventListener("change", fromHelp);
+  $("profServer").addEventListener("change", fromHelp);
   $("setClose").onclick = () => $("setModal").classList.remove("on");
   $("profForm").onsubmit = async e => {
     e.preventDefault();
@@ -1930,9 +1951,17 @@ const Account = (() => {
     const name = ($("profName").value.trim() || (playerName && serverId ? playerName + " on " + (servers.find(x => x.id === serverId) || {}).name : "") || "My profile").slice(0, 80);
     clearTimeout(timer); await save();
     if (creating) {
-      // On a server: the server's mods (copied now); the category choices on screen if asked.
-      const st = state(), body = { overrides: $("profCopy").checked ? st.overrides : {}, definitions: $("profCopy").checked ? st.definitions : {},
-        blacklist: st.blacklist, ...(serverId ? {} : { mods: st.mods }) };
+      // A clean Better Containers setup (defaults, blacklist "Lore"), or a duplicate of the profile picked under
+      // "Start from": its categories, custom categories and blacklist, and its mods when it's on the same server.
+      // Otherwise the mods are the server's (copied now), or none without a server.
+      const fromId = $("profFrom").value, src = sets.find(x => x.id === fromId);
+      let body = { overrides: {}, definitions: {}, ...(serverId ? {} : { mods: [] }) };
+      if (src) {
+        const full = src.id === (cur && cur.id) ? { ok: true, data: state() } : await call("GET", "/api/sets/" + src.id);
+        if (!full.ok) { alert("Couldn't read " + src.name + " to duplicate it. Try again."); return; }
+        const d = full.data, same = (src.server ? src.server.id : null) === serverId;
+        body = { overrides: d.overrides, definitions: d.definitions, blacklist: d.blacklist, ...(same ? { mods: d.mods } : serverId ? {} : { mods: [] }) };
+      }
       const made = await createSet(name, body, { serverId, playerName });
       if (!made) return;
       // Its price settings: only what differs from the server's goes on the profile.
@@ -1942,7 +1971,8 @@ const Account = (() => {
       const settings = { marketplaceId: $("profMarket").value || null, sellerNames,
         economy: $("profAtm").value !== "" && pct >= 0 && pct !== (serverPct != null ? serverPct : null) ? { SellValuePercent: pct } : null };
       const r = await call("PATCH", "/api/sets/" + made.id + "/settings", settings);
-      await apply(r.ok ? r.data : made); $("setModal").classList.remove("on"); toast('Created "' + made.name + '"');
+      await apply(r.ok ? r.data : made); $("setModal").classList.remove("on");
+      toast('Created "' + made.name + '"' + (src ? ' from "' + src.name + '"' : ""));
       return;
     }
     if (!cur) return;
