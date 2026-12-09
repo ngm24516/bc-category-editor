@@ -136,6 +136,32 @@ class MarketJobTests(unittest.TestCase):
         self.assertEqual(self.one("SELECT last_seen < %s, owner_name FROM market_listings WHERE listing_id = %s",
                                   crawl, sold["listing_id"]), (True, "Owner0"))
 
+    def test_a_shop_an_upload_saw_after_the_snapshot_keeps_its_uploaded_listings(self):
+        import market
+        market.cmd_market()
+        # An admin's upload (server/market-upload.js) saw Owner0's shop after the API's snapshot: one listing left.
+        with psycopg.connect(DB) as c:
+            mid = c.execute("SELECT id FROM marketplaces WHERE name = 'OneLife'").fetchone()[0]
+            c.execute("""UPDATE market_listings SET last_seen = last_seen - interval '1 minute'
+                          WHERE owner_name = 'Owner0' AND listing_id <> 'listing_0'""")
+            c.execute("UPDATE market_listings SET source = 'upload' WHERE listing_id = 'listing_0'")
+            c.execute("INSERT INTO market_shop_seen VALUES (%s, 'owner0|shop', to_timestamp(%s))", (mid, MARKET["snapshot"] + 1800))
+        # A new API snapshot, older than the upload, still lists all of Owner0's listings and reprices one.
+        MARKET["snapshot"] += 600
+        MARKET["listings"][3]["price"] = 1      # listing_3 is Owner0's
+        MARKET["listings"][1]["price"] = 2      # listing_1 is Owner1's
+        market.cmd_market()
+        crawl = self.one("SELECT last_crawl_at FROM marketplaces WHERE name = 'OneLife'")[0]
+        owner0 = self.one("SELECT array_agg(listing_id || ':' || source) FROM market_listings WHERE owner_name = 'Owner0' AND last_seen = %s", crawl)[0]
+        self.assertEqual(owner0, ["listing_0:upload"], "the upload's view of Owner0's shop stands")
+        self.assertIsNone(self.one("SELECT 1 FROM market_listings WHERE listing_id = 'listing_3' AND price = 1"))
+        self.assertEqual(self.one("SELECT last_seen = %s FROM market_listings WHERE listing_id = 'listing_1' AND price = 2", crawl)[0], True)
+        # Once the API's snapshot is newer than the upload, the API's listings for the shop are back.
+        MARKET["snapshot"] += 3600
+        market.cmd_market()
+        crawl = self.one("SELECT last_crawl_at FROM marketplaces WHERE name = 'OneLife'")[0]
+        self.assertEqual(self.one("SELECT count(*) FROM market_listings WHERE owner_name = 'Owner0' AND last_seen = %s", crawl)[0], 84)
+
     def test_an_unchanged_snapshot_is_still_read_once_if_never_fully_read(self):
         import market
         with psycopg.connect(DB) as c:   # as if read before owners and last_crawl_at were recorded

@@ -101,6 +101,13 @@ Browser ──► Azure Container Apps (one container, one origin)
   menu and settings for profiles on that server; the server's `marketplace_id` is the default source) and
   `stockroom`. A profile without a server can pick any marketplace. Profile deletions are logged
   (`profile_deleted` with user, Discord id and profile).
+- **Uploading shop data** (`server/market-upload.js`, migration 020): marketplace APIs update slowly, so admins can upload
+  the game's shop export (`shop_<server>_latest.json`) on the admin page (Marketplaces → Upload shop data…). It previews
+  first (`POST /api/admin/markets/:id/upload?dryRun=1`), then applies. The rule is "the newest look at a shop wins": shops
+  with their listings in the file (`listingSource: "detail"`) seen after the API's snapshot get exactly the file's
+  listings (closed shops: none); other shops keep the API's. The market job (`importer/market.py`) leaves those shops
+  alone until its snapshot is newer (`market_shop_seen`). Uploads are logged in `market_uploads`; the first one sets the
+  marketplace's game server, and files from another server are refused. No Steam ids, places or balances are kept.
 - **Switching Discord accounts:** login normally uses `prompt=none`, so Discord signs in silently as whoever is logged
   in to discord.com in that browser. After a logout (or `/auth/discord/login?switch=1`) the next login shows
   Discord's screen instead, where the account can be checked or changed.

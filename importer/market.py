@@ -174,19 +174,44 @@ def read_marketplace(api_url, known_snapshot=None):
 
 
 # ------------------------------------------------------------------ the job
+def shop_key(owner, shop):
+    """The owner and name of a shop as one key, the same as server/market-upload.js shopKey and its SQL."""
+    return f"{(owner or '').lower()}|{(shop or '').lower()}"
+
+
+SQL_KEY = "lower(coalesce(owner_name, '')) || '|' || lower(coalesce(shop_name, ''))"
+
+
 def save(conn, market_id, snap, rows):
+    """Record one full read of the API, merged with admins' uploads (server/market-upload.js): a shop an upload saw
+    after this read's snapshot keeps its uploaded listings, and the read's listings for it are left out."""
     with conn.cursor() as cur:
+        # Locked, so an upload and this save never interleave.
+        cur.execute("SELECT last_crawl_at FROM marketplaces WHERE id = %s FOR UPDATE", (market_id,))
+        prev = cur.fetchone()[0]
+        cur.execute("SELECT shop_key FROM market_shop_seen WHERE marketplace_id = %s AND observed_at > %s",
+                    (market_id, snap or datetime.now(timezone.utc)))
+        held = [r[0] for r in cur.fetchall()]
+        if held:
+            keep = set(held)
+            rows = [r for r in rows if shop_key(r[5], r[4]) not in keep]
         # now() is the transaction's start time, so every listing in this read gets the same last_seen as
         # last_crawl_at: "current" listings are exactly those with last_seen = last_crawl_at.
-        cur.executemany("""INSERT INTO market_listings (marketplace_id, listing_id, price, full_type, quantity, shop_name, owner_name)
-                           VALUES (%s, %s, %s, %s, %s, %s, %s)
+        cur.executemany("""INSERT INTO market_listings (marketplace_id, listing_id, price, full_type, quantity, shop_name, owner_name, source)
+                           VALUES (%s, %s, %s, %s, %s, %s, %s, 'api')
                            ON CONFLICT (marketplace_id, listing_id, price) DO UPDATE
                               SET last_seen = now(), quantity = EXCLUDED.quantity, shop_name = EXCLUDED.shop_name,
-                                  owner_name = EXCLUDED.owner_name, full_type = EXCLUDED.full_type""",
+                                  owner_name = EXCLUDED.owner_name, full_type = EXCLUDED.full_type, source = 'api'""",
                         [(market_id, *r) for r in rows])
+        if held and prev:
+            # The held shops' uploaded listings stay current.
+            cur.execute(f"""UPDATE market_listings SET last_seen = now()
+                             WHERE marketplace_id = %s AND last_seen = %s AND {SQL_KEY} = ANY(%s)""", (market_id, prev, held))
         cur.execute("""UPDATE marketplaces SET last_checked_at = now(), last_crawl_at = now(), last_snapshot_at = %s,
-                              last_listings = %s, last_error = NULL WHERE id = %s""", (snap, len(rows), market_id))
+                              last_listings = (SELECT count(*) FROM market_listings WHERE marketplace_id = %s AND last_seen = now()),
+                              last_error = NULL WHERE id = %s""", (snap, market_id, market_id))
     conn.commit()
+    return len(rows), len(held)
 
 
 def cmd_market():
@@ -210,8 +235,9 @@ def cmd_market():
                     conn.commit()
                     log(f"{name}: no new snapshot since {known:%Y-%m-%d %H:%M} UTC")
                 else:
-                    save(conn, market_id, snap, rows)
-                    log(f"{name}: recorded {len(rows)} listings in {time.time() - started:.0f}s")
+                    saved, held = save(conn, market_id, snap, rows)
+                    log(f"{name}: recorded {saved} listings in {time.time() - started:.0f}s"
+                        + (f"; kept {held} shop(s) from a newer upload" if held else ""))
                 ok += 1
             except Exception as e:  # noqa: BLE001 - one marketplace failing mustn't stop the others
                 conn.rollback()

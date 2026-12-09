@@ -9,6 +9,7 @@ import { createAdminRouter } from "./admin.js";
 import { createCatalogRouter } from "./catalog.js";
 import { createImportsRouter } from "./imports.js";
 import { createMarketRouter } from "./market.js";
+import { createMarketUploadRouter } from "./market-upload.js";
 import { createStockroomRouter } from "./stockroom.js";
 import { createServersRouter } from "./servers.js";
 import { createSteam } from "./steam.js";
@@ -49,6 +50,8 @@ export function createApp({ pool, config, fetchImpl }) {
   app.use(auth.loadUser);
   app.use("/auth", auth.router);
 
+  // Before the API's own body limit: admins' shop exports can be larger (the route checks the admin first).
+  app.use("/api", createMarketUploadRouter({ pool, requireUser: auth.requireUser }));
   app.use("/api", express.json({ limit: "5mb" }));
   app.get("/api/me", (req, res) => {
     if (!req.user) return res.status(401).json({ error: "not_signed_in" });
