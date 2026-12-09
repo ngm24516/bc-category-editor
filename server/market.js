@@ -9,7 +9,8 @@
 //   GET    /api/markets/:id/sellers?names=a,b   those sellers' cheapest current listing of each item
 //   GET    /api/admin/markets             every marketplace with its address, status and counts (admins)
 //   POST   /api/admin/markets             { name, url } checks the address answers like a marketplace, then adds it
-//   PATCH  /api/admin/markets/:id         { enabled, ignoreAt, outlierFactor, economySettings }
+//   PATCH  /api/admin/markets/:id         { enabled, ignoreAt, outlierFactor, economySettings, gameServer: null }
+//   (uploading the game's shop export: server/market-upload.js)
 //   DELETE /api/admin/markets/:id         removes it and its whole price history
 //
 // Prices are per item; each listing counts once per price it was seen at (market_listings).
@@ -61,7 +62,7 @@ const marketJson = (r, admin) => ({
   economySettings: r.economy_settings || null,
   ...(admin ? {
     url: r.api_url, lastError: r.last_error, createdAt: r.created_at, addedBy: r.added_by || null,
-    history: Number(r.history || 0),
+    history: Number(r.history || 0), gameServer: r.game_server || null, lastUploadAt: r.last_upload_at || null,
   } : {}),
 });
 
@@ -69,7 +70,8 @@ const MARKETS_SQL = `
   SELECT m.*, u.display_name AS added_by,
          (SELECT count(DISTINCT full_type) FROM market_listings l WHERE l.marketplace_id = m.id
              AND EXISTS (SELECT 1 FROM catalog_items c WHERE c.full_type = l.full_type)) AS items,
-         (SELECT count(*) FROM market_listings l WHERE l.marketplace_id = m.id) AS history
+         (SELECT count(*) FROM market_listings l WHERE l.marketplace_id = m.id) AS history,
+         (SELECT max(uploaded_at) FROM market_uploads mu WHERE mu.marketplace_id = m.id) AS last_upload_at
     FROM marketplaces m LEFT JOIN users u ON u.id = m.created_by`;
 
 // The page-1 URL the job will use, so the admin sees the same thing the job does.
@@ -311,7 +313,12 @@ export function createMarketRouter({ pool, requireUser, config }) {
       }
       vals.push(v === null ? null : JSON.stringify(v)); sets.push(`economy_settings = $${vals.length}::jsonb`);
     }
-    if (!sets.length) return bad(res, 400, "invalid", "Send enabled, ignoreAt, outlierFactor or economySettings");
+    // Forget which game server uploads must come from (the next upload sets it again).
+    if ("gameServer" in b) {
+      if (b.gameServer !== null) return bad(res, 400, "invalid", "gameServer can only be set to null (the next upload sets it)");
+      sets.push("game_server = NULL");
+    }
+    if (!sets.length) return bad(res, 400, "invalid", "Send enabled, ignoreAt, outlierFactor, economySettings or gameServer");
     const { rows } = await pool.query(`UPDATE marketplaces SET ${sets.join(", ")} WHERE id = $1 RETURNING *`, vals);
     if (!rows.length) return bad(res, 404, "not_found", "No such marketplace");
     res.json(marketJson(rows[0], true));

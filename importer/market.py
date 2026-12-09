@@ -17,6 +17,7 @@ can't be swapped for an internal one between the check and the request). Redirec
 Environment: DATABASE_URL, MARKET_MAX_PAGES (default 300), MARKET_ALLOW_PRIVATE=1 (tests only: allows http and
 local addresses for a fake marketplace).
 """
+import hashlib
 import http.client
 import ipaddress
 import json
@@ -174,19 +175,76 @@ def read_marketplace(api_url, known_snapshot=None):
 
 
 # ------------------------------------------------------------------ the job
+def shop_key(owner, shop):
+    """The owner and name of a shop as one key, the same as server/market-upload.js shopKey and its SQL."""
+    return f"{(owner or '').lower()}|{(shop or '').lower()}"
+
+
+SQL_KEY = "lower(coalesce(owner_name, '')) || '|' || lower(coalesce(shop_name, ''))"
+
+
+def shop_checksums(rows):
+    """{shop key: checksum of its listings}. The same listings (ids, prices, amounts, items) give the same checksum
+    whatever order the API sends them in."""
+    by_shop = {}
+    for lid, price, ft, qty, shop, owner in rows:
+        by_shop.setdefault(shop_key(owner, shop), []).append(f"{lid}\t{price:.2f}\t{qty}\t{ft}")
+    return {k: hashlib.sha256("\n".join(sorted(v)).encode()).hexdigest() for k, v in by_shop.items()}
+
+
+EMPTY = hashlib.sha256(b"").hexdigest()   # a shop the API no longer lists
+
+
 def save(conn, market_id, snap, rows):
+    """Record one full read of the API, merged with admins' uploads (server/market-upload.js), shop by shop.
+
+    Each shop's listings get a checksum. While it stays the same from read to read, the API's data for the shop hasn't
+    changed, even when the API's snapshot time has, so its "since" (market_shop_api) stays at the first read that had
+    it. A shop an upload saw after that keeps its uploaded listings, and this read's listings for it are left out.
+    """
+    now = datetime.now(timezone.utc)
     with conn.cursor() as cur:
+        # Locked, so an upload and this save never interleave.
+        cur.execute("SELECT last_crawl_at FROM marketplaces WHERE id = %s FOR UPDATE", (market_id,))
+        prev = cur.fetchone()[0]
+        cur.execute("SELECT shop_key, checksum, since FROM market_shop_api WHERE marketplace_id = %s", (market_id,))
+        before = {k: (c, t) for k, c, t in cur.fetchall()}
+        sums = shop_checksums(rows)
+        for k in before:
+            sums.setdefault(k, EMPTY)
+        # New data for a shop is as new as this read, or the API's snapshot time if that's earlier.
+        fresh = min(now, snap) if snap else now
+        since = {}
+        for k, c in sums.items():
+            old = before.get(k)
+            # Same checksum, or none yet (a shop recorded before checksums): the data is as old as before.
+            since[k] = old[1] if old and (old[0] == c or old[0] is None) else fresh
+        cur.executemany("""INSERT INTO market_shop_api (marketplace_id, shop_key, checksum, since) VALUES (%s, %s, %s, %s)
+                           ON CONFLICT (marketplace_id, shop_key) DO UPDATE SET checksum = EXCLUDED.checksum, since = EXCLUDED.since""",
+                        [(market_id, k, c, since[k]) for k, c in sums.items()])
+        # Shops an upload saw after the API's data for them last changed (or that the API has never listed).
+        cur.execute("SELECT shop_key, observed_at FROM market_shop_seen WHERE marketplace_id = %s", (market_id,))
+        held = [k for k, seen in cur.fetchall() if k not in since or seen > since[k]]
+        if held:
+            keep = set(held)
+            rows = [r for r in rows if shop_key(r[5], r[4]) not in keep]
         # now() is the transaction's start time, so every listing in this read gets the same last_seen as
         # last_crawl_at: "current" listings are exactly those with last_seen = last_crawl_at.
-        cur.executemany("""INSERT INTO market_listings (marketplace_id, listing_id, price, full_type, quantity, shop_name, owner_name)
-                           VALUES (%s, %s, %s, %s, %s, %s, %s)
+        cur.executemany("""INSERT INTO market_listings (marketplace_id, listing_id, price, full_type, quantity, shop_name, owner_name, source)
+                           VALUES (%s, %s, %s, %s, %s, %s, %s, 'api')
                            ON CONFLICT (marketplace_id, listing_id, price) DO UPDATE
                               SET last_seen = now(), quantity = EXCLUDED.quantity, shop_name = EXCLUDED.shop_name,
-                                  owner_name = EXCLUDED.owner_name, full_type = EXCLUDED.full_type""",
+                                  owner_name = EXCLUDED.owner_name, full_type = EXCLUDED.full_type, source = 'api'""",
                         [(market_id, *r) for r in rows])
+        if held and prev:
+            # The held shops' uploaded listings stay current.
+            cur.execute(f"""UPDATE market_listings SET last_seen = now()
+                             WHERE marketplace_id = %s AND last_seen = %s AND {SQL_KEY} = ANY(%s)""", (market_id, prev, held))
         cur.execute("""UPDATE marketplaces SET last_checked_at = now(), last_crawl_at = now(), last_snapshot_at = %s,
-                              last_listings = %s, last_error = NULL WHERE id = %s""", (snap, len(rows), market_id))
+                              last_listings = (SELECT count(*) FROM market_listings WHERE marketplace_id = %s AND last_seen = now()),
+                              last_error = NULL WHERE id = %s""", (snap, market_id, market_id))
     conn.commit()
+    return len(rows), len(held)
 
 
 def cmd_market():
@@ -210,8 +268,9 @@ def cmd_market():
                     conn.commit()
                     log(f"{name}: no new snapshot since {known:%Y-%m-%d %H:%M} UTC")
                 else:
-                    save(conn, market_id, snap, rows)
-                    log(f"{name}: recorded {len(rows)} listings in {time.time() - started:.0f}s")
+                    saved, held = save(conn, market_id, snap, rows)
+                    log(f"{name}: recorded {saved} listings in {time.time() - started:.0f}s"
+                        + (f"; kept {held} shop(s) from a newer upload" if held else ""))
                 ok += 1
             except Exception as e:  # noqa: BLE001 - one marketplace failing mustn't stop the others
                 conn.rollback()

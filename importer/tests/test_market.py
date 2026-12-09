@@ -136,6 +136,52 @@ class MarketJobTests(unittest.TestCase):
         self.assertEqual(self.one("SELECT last_seen < %s, owner_name FROM market_listings WHERE listing_id = %s",
                                   crawl, sold["listing_id"]), (True, "Owner0"))
 
+    def test_each_shop_keeps_a_checksum_and_since_when_its_data_is_unchanged(self):
+        import market
+        market.cmd_market()
+        since0 = self.one("SELECT since FROM market_shop_api WHERE shop_key = 'owner0|shop'")[0]
+        self.assertEqual(since0.timestamp(), MARKET["snapshot"], "new data dates from the snapshot when that's earlier")
+        # A new snapshot time with the same data: the shop's data is still as old as before.
+        MARKET["snapshot"] += 3600
+        market.cmd_market()
+        self.assertEqual(self.one("SELECT since FROM market_shop_api WHERE shop_key = 'owner0|shop'")[0], since0)
+        # A shop recorded before checksums (NULL) takes this read as its baseline without becoming newer.
+        with psycopg.connect(DB) as c:
+            c.execute("UPDATE market_shop_api SET checksum = NULL, since = '2026-01-01' WHERE shop_key = 'owner1|shop'")
+        MARKET["snapshot"] += 3600
+        market.cmd_market()
+        cs, since = self.one("SELECT checksum, since FROM market_shop_api WHERE shop_key = 'owner1|shop'")
+        self.assertEqual((cs is not None, since.year), (True, 2026))
+        self.assertEqual(since.month, 1)
+
+    def test_stale_api_data_doesnt_overwrite_a_newer_upload(self):
+        import market
+        market.cmd_market()                      # the API's data for every shop dates from this snapshot
+        # An admin's upload (server/market-upload.js) saw Owner0's shop half an hour later: one listing left.
+        with psycopg.connect(DB) as c:
+            mid = c.execute("SELECT id FROM marketplaces WHERE name = 'OneLife'").fetchone()[0]
+            c.execute("""UPDATE market_listings SET last_seen = last_seen - interval '1 minute'
+                          WHERE owner_name = 'Owner0' AND listing_id <> 'listing_0'""")
+            c.execute("UPDATE market_listings SET source = 'upload' WHERE listing_id = 'listing_0'")
+            c.execute("INSERT INTO market_shop_seen VALUES (%s, 'owner0|shop', to_timestamp(%s))", (mid, MARKET["snapshot"] + 1800))
+        # The API moves its snapshot time on, hours past the upload, but serves the same data for Owner0's shop.
+        # Another shop did change.
+        for _ in range(3):
+            MARKET["snapshot"] += 3600
+            MARKET["listings"][1]["price"] += 1     # listing_1 is Owner1's
+            market.cmd_market()
+        crawl = self.one("SELECT last_crawl_at FROM marketplaces WHERE name = 'OneLife'")[0]
+        owner0 = self.one("SELECT array_agg(listing_id || ':' || source) FROM market_listings WHERE owner_name = 'Owner0' AND last_seen = %s", crawl)[0]
+        self.assertEqual(owner0, ["listing_0:upload"], "the upload's view of Owner0's shop stands")
+        self.assertEqual(self.one("SELECT price FROM market_listings WHERE listing_id = 'listing_1' AND last_seen = %s", crawl)[0], 14)
+        # Then Owner0's shop really changes in the API (a repriced listing): the API's data is newer, and takes over.
+        MARKET["snapshot"] += 3600
+        MARKET["listings"][3]["price"] = 1      # listing_3 is Owner0's
+        market.cmd_market()
+        crawl = self.one("SELECT last_crawl_at FROM marketplaces WHERE name = 'OneLife'")[0]
+        self.assertEqual(self.one("SELECT count(*) FROM market_listings WHERE owner_name = 'Owner0' AND last_seen = %s", crawl)[0], 84)
+        self.assertEqual(self.one("SELECT last_seen = %s FROM market_listings WHERE listing_id = 'listing_3' AND price = 1", crawl)[0], True)
+
     def test_an_unchanged_snapshot_is_still_read_once_if_never_fully_read(self):
         import market
         with psycopg.connect(DB) as c:   # as if read before owners and last_crawl_at were recorded

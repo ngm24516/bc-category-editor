@@ -89,6 +89,21 @@
       <b>Server settings</b> are the game server's Server Economy sandbox settings: everyone who picks the marketplace gets that server's
       ATM, store and Black Market prices.</p>
     <div id="marketTable"></div>
+    <div id="upEdit" class="eco-edit up-edit" hidden>
+      <h3>Upload shop data to <span id="upName"></span></h3>
+      <p class="muted-note">The marketplace's API only updates now and then. In game, the shop list exports
+        <code>shop_&lt;server&gt;_latest.json</code>; upload it here to bring in the shops you've looked into since. Only shops with their
+        listings in the file change, and only when the file saw them after the API's data for that shop last changed (the hourly read
+        keeps a checksum of each shop, so stale data served again doesn't count as new): their listings become the file's (anything
+        missing was sold or taken down). Every other shop keeps the API's listings, and the API takes a shop back once its data
+        for that shop actually changes. Only listing ids, items, prices, amounts and shop and owner names are sent: no Steam ids, places or balances.</p>
+      <label class="up-drop" id="upDrop"><input type="file" id="upFile" accept=".json,application/json">
+        <b>Choose the shop export</b> <span class="muted">or drop it here</span></label>
+      <div id="upSummary" class="up-summary" hidden></div>
+      <div class="acts"><button id="upReset" hidden>Use this file anyway</button><button id="upCancel">Close</button>
+        <button id="upApply" class="primary" disabled>Apply upload</button></div>
+      <div id="upHistory"></div>
+    </div>
     <div id="ecoEdit" class="eco-edit" hidden>
       <h3>Server settings for <span id="ecoName"></span></h3>
       <p class="muted-note">Paste the game server's Server Economy sandbox settings: the server console's sandbox list, <code>SandboxVars.lua</code>
@@ -491,7 +506,8 @@ function renderMarkets() {
         <span class="sub">Added ${esc(fmtTime(m.createdAt))}${m.addedBy ? " by " + esc(m.addedBy) : ""}</span></td>
       <td>${m.enabled ? (m.lastError ? badge("failed") : m.lastCheckedAt ? badge("succeeded") : badge("queued")) : '<span class="badge skipped">Paused</span>'}
         ${m.lastError ? `<span class="sub err">${esc(m.lastError)}</span>` : m.lastCheckedAt ? `<span class="sub">Checked ${esc(ago(m.lastCheckedAt))}</span>` : `<span class="sub">Waiting for the next run</span>`}</td>
-      <td>${m.lastSnapshotAt ? esc(fmtTime(m.lastSnapshotAt)) + `<span class="sub">${esc(ago(m.lastSnapshotAt))}</span>` : "—"}</td>
+      <td>${m.lastSnapshotAt ? esc(fmtTime(m.lastSnapshotAt)) + `<span class="sub">${esc(ago(m.lastSnapshotAt))}</span>` : "—"}
+        ${m.lastUploadAt ? `<span class="sub">Upload ${esc(ago(m.lastUploadAt))}</span>` : ""}</td>
       <td>${m.lastListings != null ? m.lastListings.toLocaleString() : "—"}</td>
       <td>${m.items.toLocaleString()}</td><td>${m.history.toLocaleString()}</td>
       <td class="rules"><label>at or above <input type="number" min="1" step="1" data-ignore="${esc(m.id)}" value="${m.ignoreAt ?? ""}" placeholder="no limit"></label>
@@ -499,7 +515,7 @@ function renderMarkets() {
         <button data-rules="${esc(m.id)}">Save</button></td>
       <td>${m.economySettings ? Object.keys(m.economySettings).length + " settings" : '<span class="muted">Mod defaults</span>'}
         <button data-eco="${esc(m.id)}">${m.economySettings ? "Change…" : "Paste…"}</button></td>
-      <td class="acts"><button data-toggle="${esc(m.id)}" data-enabled="${m.enabled}">${m.enabled ? "Pause" : "Resume"}</button>
+      <td class="acts"><button data-upload="${esc(m.id)}">Upload shop data…</button> <button data-toggle="${esc(m.id)}" data-enabled="${m.enabled}">${m.enabled ? "Pause" : "Resume"}</button>
         <button data-del="${esc(m.id)}" class="${confirmDelete === m.id ? "danger" : ""}">${confirmDelete === m.id ? "Delete its history?" : "Remove"}</button></td>
     </tr>`).join("")}</tbody></table>`;
 }
@@ -618,7 +634,84 @@ $("ecoSave").onclick = () => saveEco(ecoFound());
 $("ecoClear").onclick = () => saveEco(null);
 $("ecoCancel").onclick = () => { $("ecoEdit").hidden = true; ecoId = null; };
 
+// ---- uploading the game's shop export (server/market-upload.js): preview first, then apply
+let upId = null, upBody = null;
+// Only what the merge uses leaves the browser: shop and owner names, open or not, and their listings.
+function slimExport(f) {
+  if (!f || typeof f !== "object" || !Array.isArray(f.shops)) return f;
+  return { server: f.server, ts: f.ts, datetimeUTC: f.datetimeUTC, shops: f.shops.map(x => !x || typeof x !== "object" ? x : ({
+    name: x.name, owner: x.owner, ownerDisplayName: x.ownerDisplayName, isOpen: x.isOpen, listingSource: x.listingSource,
+    listings: Array.isArray(x.listings) ? x.listings.map(l => l && ({ id: l.id, fullType: l.fullType, price: l.price, amount: l.amount })) : undefined,
+  })) };
+}
+function upShow(html, cls = "") { $("upSummary").innerHTML = html; $("upSummary").className = "up-summary " + cls; $("upSummary").hidden = !html; }
+async function upHistory() {
+  try {
+    const { uploads } = await getJson(`/api/admin/markets/${upId}/uploads`);
+    $("upHistory").innerHTML = uploads.length ? `<h4>Recent uploads</h4><table class="grid"><thead><tr><th>Uploaded</th><th>By</th><th>File written</th>
+        <th class="num">Shops applied</th><th class="num">Listings</th><th class="num">Added</th><th class="num">Gone</th></tr></thead><tbody>${uploads.map(u => `<tr>
+        <td>${esc(fmtTime(u.uploadedAt))}<span class="sub">${esc(ago(u.uploadedAt))}</span></td><td>${esc(u.uploadedBy || "—")}</td>
+        <td>${esc(fmtTime(u.observedAt))}<span class="sub">${esc(u.server || "")}</span></td>
+        <td class="num">${u.appliedShops} of ${u.detailedShops}</td><td class="num">${u.listings}</td><td class="num">${u.added}</td><td class="num">${u.removed}</td></tr>`).join("")}</tbody></table>` : "";
+  } catch { $("upHistory").innerHTML = ""; }
+}
+async function upSend(dryRun) {
+  $("upApply").disabled = true; $("upReset").hidden = true;
+  try {
+    const r = await getJson(`/api/admin/markets/${upId}/upload${dryRun ? "?dryRun=1" : ""}`, { method: "POST",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify(upBody) });
+    const since = Object.fromEntries((r.apiDataSince || []).map(x => [x.name, x.since]));
+    const shops = r.shopsApplied.map(x => `<li><b>${esc(x.name)}</b> <span class="muted">${esc(x.owner)} · ${x.closed ? "closed, so nothing for sale" : x.listings + " listing" + (x.listings === 1 ? "" : "s")}
+      · ${since[x.name] ? "API data unchanged since " + esc(fmtTime(since[x.name])) : "not in the API"}</span></li>`).join("");
+    const head = dryRun ? "Applying it replaces" : "Done: replaced";
+    upShow(`<p>Written <b>${esc(fmtTime(r.observedAt))}</b> (${esc(ago(r.observedAt))}) on ${esc(r.server || "an unnamed server")}.
+        ${r.shops.toLocaleString()} shops, ${r.detailedShops} with their listings.</p>
+      ${r.appliedShops ? `<p>${head} the listings of ${r.appliedShops} shop${r.appliedShops === 1 ? "" : "s"}
+        (${r.listings.toLocaleString()} listings): <b>${r.added}</b> new or repriced, <b>${r.removed}</b> sold or taken down.</p><ul class="up-shops">${shops}</ul>`
+        : `<p><b>Nothing to apply.</b></p>`}
+      ${r.staleShops.length ? `<p class="muted-note">Already up to date, left as they are (an earlier upload, or API data that changed after this file was written):
+        ${r.staleShops.map(esc).join(", ")}.</p>` : ""}
+      ${r.listings && !r.knownIds ? `<p class="muted-note">None of these listing ids are in the API's data yet, so a listing could show twice until the API sees it.</p>` : ""}
+      ${r.skipped ? `<p class="muted-note">${r.skipped} malformed listing${r.skipped === 1 ? " was" : "s were"} skipped.</p>` : ""}`, dryRun ? "" : "ok");
+    $("upApply").disabled = !dryRun || !r.appliedShops;
+    if (!dryRun) { $("upApply").disabled = true; upBody = null; $("upFile").value = ""; await Promise.all([refreshMarkets(), upHistory()]); }
+  } catch (e) {
+    upShow(`<p>${esc(e.message)}</p>`, "err");
+    // Another game server: the admin can say the marketplace moved (forget its server), then preview again.
+    $("upReset").hidden = e.status !== 409;
+  }
+}
+async function upRead(file) {
+  if (!file) return;
+  upShow("<p>Reading the file…</p>");
+  let json;
+  try { json = JSON.parse(await file.text()); } catch { return upShow("<p>That file isn't JSON. Choose the shop export (shop_&lt;server&gt;_latest.json).</p>", "err"); }
+  upBody = slimExport(json);
+  await upSend(true);
+}
+$("upFile").addEventListener("change", e => upRead(e.target.files[0]));
+$("upDrop").addEventListener("dragover", e => { e.preventDefault(); $("upDrop").classList.add("over"); });
+$("upDrop").addEventListener("dragleave", () => $("upDrop").classList.remove("over"));
+$("upDrop").addEventListener("drop", e => { e.preventDefault(); $("upDrop").classList.remove("over"); upRead(e.dataTransfer.files[0]); });
+$("upApply").onclick = () => upBody && upSend(false);
+$("upCancel").onclick = () => { $("upEdit").hidden = true; upId = null; upBody = null; };
+$("upReset").onclick = async () => {
+  try {
+    await getJson(`/api/admin/markets/${upId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ gameServer: null }) });
+    await upSend(true);
+  } catch (e) { upShow(`<p>${esc(e.message)}</p>`, "err"); }
+};
+
 $("marketTable").addEventListener("click", async ev => {
+  const upb = ev.target.closest("[data-upload]");
+  if (upb) {
+    const m = markets.find(x => x.id === upb.dataset.upload);
+    upId = m.id; upBody = null; $("upName").textContent = m.name; $("upFile").value = ""; upShow("");
+    $("upApply").disabled = true; $("upReset").hidden = true; $("ecoEdit").hidden = true;
+    $("upEdit").hidden = false; $("upEdit").scrollIntoView({ block: "nearest", behavior: "smooth" });
+    upHistory();
+    return;
+  }
   const eco = ev.target.closest("[data-eco]");
   if (eco) {
     const m = markets.find(x => x.id === eco.dataset.eco);
