@@ -59,6 +59,8 @@ describe("uploading shop data", () => {
         ($1, 'l1', 100, 'Base.Axe', 1, 'Nolan Shop', 'nolan1', $2, $2),
         ($1, 'l2', 15, 'Base.Hammer', 2, 'Nolan Shop', 'nolan1', $2, $2),
         ($1, 'w1', 40, 'Base.Saw', 1, 'Wizurd Tower', 'Wizurd', $2, $2)`, [m.id, CRAWL]);
+    // The job's checksums: both shops' API data unchanged since the snapshot.
+    await pool.query(`INSERT INTO market_shop_api VALUES ($1, 'nolan1|nolan shop', 'c1', $2), ($1, 'wizurd|wizurd tower', 'c2', $2)`, [m.id, SNAP]);
   });
 
   test("a dry run says what would change and changes nothing", async () => {
@@ -96,7 +98,19 @@ describe("uploading shop data", () => {
     assert.deepEqual([list.length, list[0].appliedShops, list[0].uploadedBy !== null], [1, 1, true]);
   });
 
-  test("a file older than the API's snapshot, or than the shop's last upload, changes nothing", async () => {
+  test("the API's snapshot time doesn't matter, only when its data for the shop last changed", async () => {
+    // The API says it's fresh (a snapshot after the file), but nolan1's data hasn't changed since 20:00.
+    await pool.query("UPDATE marketplaces SET last_snapshot_at = '2026-12-08T23:00:00Z'");
+    const s = await (await upload(exportFile("2026-12-08T21:00:00Z", [shop("Nolan Shop", "nolan1", [item("l1", "Base.Axe", 90)])]))).json();
+    assert.equal(s.appliedShops, 1);
+    assert.deepEqual(s.apiDataSince, [{ name: "Nolan Shop", since: "2026-12-08T20:00:00.000Z" }]);
+    // nolan1's data changed at 22:00 by the API's account: a file from 21:30 is older.
+    await pool.query("UPDATE market_shop_api SET since = '2026-12-08T22:00:00Z' WHERE shop_key = 'nolan1|nolan shop'");
+    const old = await (await upload(exportFile("2026-12-08T21:30:00Z", [shop("Nolan Shop", "nolan1", [])]))).json();
+    assert.equal(old.appliedShops, 0);
+  });
+
+  test("a file older than the shop's API data, or than the shop's last upload, changes nothing", async () => {
     const old = await (await upload(exportFile("2026-12-08T19:00:00Z", [shop("Nolan Shop", "nolan1", [])]))).json();
     assert.deepEqual([old.appliedShops, old.staleShops], [0, ["Nolan Shop"]]);
     await upload(exportFile("2026-12-08T22:00:00Z", [shop("Nolan Shop", "nolan1", [item("l9", "Base.Axe", 80)])]));

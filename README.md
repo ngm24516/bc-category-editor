@@ -104,9 +104,11 @@ Browser ──► Azure Container Apps (one container, one origin)
 - **Uploading shop data** (`server/market-upload.js`, migration 020): marketplace APIs update slowly, so admins can upload
   the game's shop export (`shop_<server>_latest.json`) on the admin page (Marketplaces → Upload shop data…). It previews
   first (`POST /api/admin/markets/:id/upload?dryRun=1`), then applies. The rule is "the newest look at a shop wins": shops
-  with their listings in the file (`listingSource: "detail"`) seen after the API's snapshot get exactly the file's
-  listings (closed shops: none); other shops keep the API's. The market job (`importer/market.py`) leaves those shops
-  alone until its snapshot is newer (`market_shop_seen`). Uploads are logged in `market_uploads`; the first one sets the
+  with their listings in the file (`listingSource: "detail"`) seen after the API's data for that shop last changed get
+  exactly the file's listings (closed shops: none); other shops keep the API's. The API's snapshot time isn't trusted
+  (it can move on while serving the same data): the market job keeps a checksum of each shop's listings and the time
+  they last changed (`market_shop_api.since`), and leaves uploaded shops alone (`market_shop_seen`) until their API
+  data actually changes after the upload. Uploads are logged in `market_uploads`; the first one sets the
   marketplace's game server, and files from another server are refused. No Steam ids, places or balances are kept.
 - **Switching Discord accounts:** login normally uses `prompt=none`, so Discord signs in silently as whoever is logged
   in to discord.com in that browser. After a logout (or `/auth/discord/login?switch=1`) the next login shows

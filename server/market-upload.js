@@ -5,11 +5,12 @@
 //
 // The export (shop_<server>_latest.json, written in game) lists every shop on the server; it has the listings of the
 // shops the player has looked into ("listingSource": "detail"). Only those shops change: "the newest look at a shop
-// wins". A shop is applied when the file saw it after both the API's snapshot (marketplaces.last_snapshot_at) and the
-// last upload of that shop (market_shop_seen); its listings become exactly the file's, so ones missing from the file
-// are no longer current (sold or taken down). Every other shop keeps its current listings. Because "current" means
-// last_seen = last_crawl_at, those are confirmed again at the same moment. importer/market.py does the other half:
-// it leaves shops alone whose upload is newer than the API's snapshot.
+// wins". A shop is applied when the file saw it after both the API's data for that shop last changed
+// (market_shop_api.since: the market job keeps a checksum per shop, since the API can serve the same stale data under
+// a new snapshot time) and the last upload of that shop (market_shop_seen). Its listings become exactly the file's,
+// so ones missing from the file are no longer current (sold or taken down). Every other shop keeps its current
+// listings; because "current" means last_seen = last_crawl_at, those are confirmed again at the same moment.
+// importer/market.py does the other half: it leaves shops alone whose upload is newer than their API data.
 //
 // Only listing ids, items, prices, amounts and shop and owner names are kept: no Steam ids, places or balances.
 import express from "express";
@@ -94,13 +95,11 @@ export function createMarketUploadRouter({ pool, requireUser }) {
         return bad(res, 409, "other_server", `This file is from ${file.server}, but ${m.name}'s uploads come from ${m.game_server}.`);
       }
 
-      // Which shops are newer than what we have: the API's snapshot, and this shop's last upload.
-      const seen = new Map((await db.query("SELECT shop_key, observed_at FROM market_shop_seen WHERE marketplace_id = $1", [m.id]))
-        .rows.map(r => [r.shop_key, r.observed_at]));
-      const newer = s => {
-        const last = Math.max(m.last_snapshot_at ? +m.last_snapshot_at : 0, seen.has(s.key) ? +seen.get(s.key) : 0);
-        return +file.observedAt > last;
-      };
+      // Which shops are newer than what we have: when the API's data for the shop last changed, and its last upload.
+      const times = async sql => new Map((await db.query(sql, [m.id])).rows.map(r => [r.shop_key, +r.t]));
+      const seen = await times("SELECT shop_key, observed_at AS t FROM market_shop_seen WHERE marketplace_id = $1");
+      const apiSince = await times("SELECT shop_key, since AS t FROM market_shop_api WHERE marketplace_id = $1");
+      const newer = s => +file.observedAt > Math.max(apiSince.get(s.key) ?? 0, seen.get(s.key) ?? 0);
       const applied = file.detailed.filter(newer), stale = file.detailed.filter(s => !newer(s));
       const keys = applied.map(s => s.key);
       const rows = applied.flatMap(s => s.listings.map(l => ({ ...l, shop: s.name, owner: s.owner })));
@@ -141,6 +140,8 @@ export function createMarketUploadRouter({ pool, requireUser }) {
         shops: file.shops, detailedShops: file.detailed.length, appliedShops: applied.length, listings: rows.length,
         added: counts.added, removed: counts.removed, knownIds: counts.known_ids, skipped: file.skipped,
         staleShops: stale.map(s => s.name), apiSnapshotAt: m.last_snapshot_at, dryRun,
+        // How old the API's data really is for the applied shops (unchanged since), for the preview.
+        apiDataSince: applied.map(s => ({ name: s.name, since: apiSince.has(s.key) ? new Date(apiSince.get(s.key)).toISOString() : null })),
         shopsApplied: applied.map(s => ({ name: s.name, owner: s.owner, listings: s.listings.length, closed: s.closed })),
       };
       if (dryRun) { await db.query("ROLLBACK"); return res.json(summary); }

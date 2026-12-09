@@ -93,9 +93,10 @@
       <h3>Upload shop data to <span id="upName"></span></h3>
       <p class="muted-note">The marketplace's API only updates now and then. In game, the shop list exports
         <code>shop_&lt;server&gt;_latest.json</code>; upload it here to bring in the shops you've looked into since. Only shops with their
-        listings in the file change, and only when the file saw them after the API's last snapshot: their listings become the file's
-        (anything missing was sold or taken down). Every other shop keeps the API's listings, and the API takes a shop back once its
-        own snapshot is newer. Only listing ids, items, prices, amounts and shop and owner names are sent: no Steam ids, places or balances.</p>
+        listings in the file change, and only when the file saw them after the API's data for that shop last changed (the hourly read
+        keeps a checksum of each shop, so stale data served again doesn't count as new): their listings become the file's (anything
+        missing was sold or taken down). Every other shop keeps the API's listings, and the API takes a shop back once its data
+        for that shop actually changes. Only listing ids, items, prices, amounts and shop and owner names are sent: no Steam ids, places or balances.</p>
       <label class="up-drop" id="upDrop"><input type="file" id="upFile" accept=".json,application/json">
         <b>Choose the shop export</b> <span class="muted">or drop it here</span></label>
       <div id="upSummary" class="up-summary" hidden></div>
@@ -659,14 +660,16 @@ async function upSend(dryRun) {
   try {
     const r = await getJson(`/api/admin/markets/${upId}/upload${dryRun ? "?dryRun=1" : ""}`, { method: "POST",
       headers: { "Content-Type": "application/json" }, body: JSON.stringify(upBody) });
-    const shops = r.shopsApplied.map(x => `<li><b>${esc(x.name)}</b> <span class="muted">${esc(x.owner)} · ${x.closed ? "closed, so nothing for sale" : x.listings + " listing" + (x.listings === 1 ? "" : "s")}</span></li>`).join("");
+    const since = Object.fromEntries((r.apiDataSince || []).map(x => [x.name, x.since]));
+    const shops = r.shopsApplied.map(x => `<li><b>${esc(x.name)}</b> <span class="muted">${esc(x.owner)} · ${x.closed ? "closed, so nothing for sale" : x.listings + " listing" + (x.listings === 1 ? "" : "s")}
+      · ${since[x.name] ? "API data unchanged since " + esc(fmtTime(since[x.name])) : "not in the API"}</span></li>`).join("");
     const head = dryRun ? "Applying it replaces" : "Done: replaced";
     upShow(`<p>Written <b>${esc(fmtTime(r.observedAt))}</b> (${esc(ago(r.observedAt))}) on ${esc(r.server || "an unnamed server")}.
         ${r.shops.toLocaleString()} shops, ${r.detailedShops} with their listings.</p>
       ${r.appliedShops ? `<p>${head} the listings of ${r.appliedShops} shop${r.appliedShops === 1 ? "" : "s"}
         (${r.listings.toLocaleString()} listings): <b>${r.added}</b> new or repriced, <b>${r.removed}</b> sold or taken down.</p><ul class="up-shops">${shops}</ul>`
         : `<p><b>Nothing to apply.</b></p>`}
-      ${r.staleShops.length ? `<p class="muted-note">Already up to date, left as they are (an earlier upload or the API${r.apiSnapshotAt ? "'s snapshot of " + esc(fmtTime(r.apiSnapshotAt)) : ""} saw them more recently):
+      ${r.staleShops.length ? `<p class="muted-note">Already up to date, left as they are (an earlier upload, or API data that changed after this file was written):
         ${r.staleShops.map(esc).join(", ")}.</p>` : ""}
       ${r.listings && !r.knownIds ? `<p class="muted-note">None of these listing ids are in the API's data yet, so a listing could show twice until the API sees it.</p>` : ""}
       ${r.skipped ? `<p class="muted-note">${r.skipped} malformed listing${r.skipped === 1 ? " was" : "s were"} skipped.</p>` : ""}`, dryRun ? "" : "ok");
