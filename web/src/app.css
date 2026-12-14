@@ -500,7 +500,17 @@
 @layer components {
   /* Stockroom page (web/stockroom.html) */
   .stockroom header select { @apply max-w-80; }
+  /* The Stockroom page: one centred column (it shares body.admin with nothing else now; the admin page has its own). */
+  .stockroom main.dash { @apply mx-auto flex w-full max-w-7xl flex-col gap-6 p-6 max-sm:p-3; display: flex; }
+  .stockroom main.dash > * { @apply shrink-0; }
+  .dash-sections { @apply flex flex-col gap-6; }
+  .dash-sections > * { @apply shrink-0; }
   .sr-meta { @apply flex flex-wrap items-baseline justify-between gap-2; }
+  /* Long save names and world ids (no spaces) break instead of pushing the page wider. */
+  .sr-meta, .sr-meta * { overflow-wrap: anywhere; }
+  /* The inventory's title row (search, prices, Forget) wraps on narrow screens instead of being cut off. */
+  .stockroom .panel > h2 { @apply flex-wrap; }
+  .stockroom .panel > h2 input[type="search"] { @apply max-sm:order-last max-sm:w-full; }
   .sr-market { @apply flex items-center gap-2 text-xs font-normal tracking-normal whitespace-nowrap normal-case; color: var(--muted); }
   .sr-market select { @apply py-1 text-xs; }
   .sr-market input { @apply w-16 py-1 text-xs; }
