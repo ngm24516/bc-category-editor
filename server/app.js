@@ -11,6 +11,7 @@ import { createImportsRouter } from "./imports.js";
 import { createMarketRouter } from "./market.js";
 import { createMarketUploadRouter } from "./market-upload.js";
 import { createStockroomRouter } from "./stockroom.js";
+import { createTeamsRouter } from "./teams.js";
 import { createServersRouter } from "./servers.js";
 import { createSteam } from "./steam.js";
 import { createSetsRouter } from "./sets.js";
@@ -61,6 +62,7 @@ export function createApp({ pool, config, fetchImpl }) {
   });
   app.use("/api/catalog", createCatalogRouter({ pool }));
   app.use("/api/sets", createSetsRouter({ pool, requireUser: auth.requireUser }));
+  app.use("/api/stockroom/teams", createTeamsRouter({ pool, requireUser: auth.requireUser, config }));
   app.use("/api/stockroom", createStockroomRouter({ pool, requireUser: auth.requireUser }));
   app.use("/api", createMarketRouter({ pool, requireUser: auth.requireUser, config }));
   app.use("/api", createServersRouter({ pool, requireUser: auth.requireUser }));

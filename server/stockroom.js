@@ -1,6 +1,7 @@
 // Stockroom inventories: each signed-in user's characters and what they have in their safehouse, imported
 // from the Stockroom mod's save files (decoded in the browser; only item totals are sent). User data: every
-// query goes through withUser() and the table has row-level security.
+// query goes through withUser() and the table has row-level security. Teammates can read each other's characters
+// (migration 021, server/teams.js), so the queries here also say user_id = app_user_id(): this is your own.
 //
 //   GET    /api/stockroom?set=   { characters: [{ id, label, sequence, houses, items, importedAt, setId, imports }] }
 //                                 a profile's characters (and any not tied to a profile yet); all without ?set
@@ -102,7 +103,7 @@ export function createStockroomRouter({ pool, requireUser }) {
       const set = await ownSet(db, req.query.set);
       return (await db.query(
         `SELECT c.*, (SELECT count(*) FROM stockroom_snapshots s WHERE s.character_id = c.id) AS imports
-           FROM stockroom_characters c WHERE $1::uuid IS NULL OR c.set_id = $1 OR c.set_id IS NULL
+           FROM stockroom_characters c WHERE c.user_id = app_user_id() AND ($1::uuid IS NULL OR c.set_id = $1 OR c.set_id IS NULL)
           ORDER BY c.imported_at DESC`, [set])).rows;
     });
     res.json({ characters: rows.map(characterJson) });
@@ -139,7 +140,7 @@ export function createStockroomRouter({ pool, requireUser }) {
     const pick = v => (v === undefined ? null : /^\d{1,18}$/.test(String(v)) ? String(v) : (() => { throw new Invalid("from and to are snapshot ids"); })());
     const from = pick(req.query.from), to = pick(req.query.to);
     const out = await withUser(pool, req.user.id, async db => {
-      const ch = await db.query("SELECT id FROM stockroom_characters WHERE id = $1", [req.params.id]);
+      const ch = await db.query("SELECT id FROM stockroom_characters WHERE id = $1 AND user_id = app_user_id()", [req.params.id]);
       if (!ch.rowCount) return null;
       const snaps = (await db.query(
         `SELECT id, sequence, imported_at, items FROM stockroom_snapshots WHERE character_id = $1 ORDER BY imported_at DESC, id DESC`,
@@ -175,7 +176,7 @@ export function createStockroomRouter({ pool, requireUser }) {
     const rows = await withUser(pool, req.user.id, async db => {
       const set = await ownSet(db, req.body?.set);
       const { rows: [{ n }] } = await db.query(
-        "SELECT count(*)::int AS n FROM stockroom_characters WHERE NOT (identity = ANY($1))", [clean.map(c => c.identity)]);
+        "SELECT count(*)::int AS n FROM stockroom_characters WHERE user_id = app_user_id() AND NOT (identity = ANY($1))", [clean.map(c => c.identity)]);
       if (n + clean.length > STOCKROOM_LIMITS.characters) return null;
       const out = [];
       for (const c of clean) {
@@ -210,7 +211,7 @@ export function createStockroomRouter({ pool, requireUser }) {
   router.delete("/:id", async (req, res) => {
     if (!UUID.test(req.params.id)) return res.status(404).json({ error: "not_found", message: "No such character" });
     const n = await withUser(pool, req.user.id, async db =>
-      (await db.query("DELETE FROM stockroom_characters WHERE id = $1", [req.params.id])).rowCount);
+      (await db.query("DELETE FROM stockroom_characters WHERE id = $1 AND user_id = app_user_id()", [req.params.id])).rowCount);
     if (!n) return res.status(404).json({ error: "not_found", message: "No such character" });
     res.status(204).end();
   });

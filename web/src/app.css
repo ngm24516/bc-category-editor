@@ -805,6 +805,30 @@
   .sr-tg-launch { @apply my-2 grid gap-2 sm:grid-cols-3; }
   .sr-tg-launch button { @apply flex flex-col items-start gap-0.5 rounded-xl px-4 py-3 text-left; }
   .sr-tg-launch button small { @apply text-xs font-normal opacity-80; }
+  /* Stockroom teams (the Team tab, and the dialog for joining with an invite link) */
+  .tm-create { @apply flex flex-wrap items-end gap-2; }
+  .tm-create label { @apply flex min-w-0 flex-1 flex-col gap-1 text-xs font-semibold; }
+  .tm-chars tr.tm-mem td { @apply pt-3; background: var(--bg); }
+  .tm-chars .tag, .sr-meta .tag { @apply rounded px-1.5 text-[10px] font-semibold tracking-wide uppercase; background: var(--accent-soft); color: var(--accent); }
+  .tm-chars .sub { @apply block text-xs; color: var(--muted); }
+  .tm-share { @apply ml-2 mr-0 w-10; }
+  .tm-share i { background: var(--accent); }
+  .sr-table td.tm-stale { color: var(--color-amber-600); }
+  .sr-table td.tm-stale::after { content: " ⚠"; }
+  .tm-who { @apply text-xs; color: var(--muted); }
+  .tm-who b { @apply font-mono font-medium; color: var(--ink); }
+  .tm-manage { @apply grid gap-4 p-4 lg:grid-cols-3; }
+  .tm-box { @apply flex min-w-0 flex-col gap-2; }
+  .tm-box h3 { @apply m-0 flex items-center gap-2 text-sm font-semibold; }
+  .tm-box h3 .n { @apply rounded-full px-1.5 text-[11px]; background: var(--accent-soft); color: var(--accent); }
+  .tm-row { @apply flex flex-wrap items-center gap-2; }
+  .tm-row input { @apply min-w-0 flex-1; }
+  .tm-link input { @apply font-mono text-xs; }
+  .tm-list { @apply m-0 flex list-none flex-col gap-1 p-0; }
+  .tm-list li { @apply flex items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs; border-color: var(--line); }
+  .tm-list li button { @apply px-2 py-0.5 text-xs; }
+  .tm-leave { @apply flex flex-wrap items-center justify-between gap-3 p-4 text-sm; }
+  .tm-field { @apply flex flex-col gap-1 text-xs font-semibold; }
   .pk-modal .box { @apply flex max-h-[min(860px,calc(100vh-40px))] w-[min(860px,100%)] flex-col gap-3 p-0; }
   .pk-head { @apply flex flex-wrap items-center gap-3 border-b px-5 pt-4 pb-3; border-color: var(--line); }
   .pk-head h2 { @apply m-0 mr-auto text-lg; }
