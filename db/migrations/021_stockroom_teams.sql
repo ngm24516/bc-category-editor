@@ -1,7 +1,9 @@
 -- Stockroom teams. One user makes a team from one of their profiles and becomes its owner; others join with an
--- invite link the owner shares, each bringing one of their own profiles. Every member's characters stay theirs:
--- each member imports their own Stockroom saves, and each character (with its safehouses) is kept and updated
--- separately. Teammates can read each other's characters, never change them, to see the team's totals.
+-- invite link the owner shares, each bringing one of their own profiles. What the team tracks is safehouses: the
+-- Stockroom mod names each one "plot:<owner>:<x>:<y>:<w>:<h>" (the safehouse's owner in the game, not whoever
+-- scanned it), so two members scanning the same shared base update the same safehouse. Any member's import on
+-- their team profile updates the team's copy of each safehouse in it, unless the team already has a newer scan
+-- (by the save's in-game time). Members' own characters stay private; only the team's safehouses are shared.
 --
 -- Row-level security like 001_init.sql, with no policy that reads its own table (Postgres refuses those as
 -- recursive), so membership is kept in two tables:
@@ -12,6 +14,8 @@
 --   stockroom_team_invites  SHA-256 hashes of invite tokens (the token itself is never stored). The owner sees them,
 --                           and so does someone who has the token: the server puts its hash in app.invite_hash for
 --                           that one transaction.
+--   stockroom_team_houses   the team's safehouses: team data rather than one user's, so no user_id; updated_by says
+--                           who imported the scan shown.
 -- owner_id is repeated on the member rows so the owner can remove members without a policy on stockroom_teams.
 
 CREATE TABLE stockroom_teams (
@@ -95,9 +99,29 @@ CREATE POLICY team_members_read ON stockroom_team_members FOR SELECT
 CREATE POLICY team_members_write ON stockroom_team_members
   USING (user_id = app_user_id() OR owner_id = app_user_id()) WITH CHECK (user_id = app_user_id());
 
--- Stockroom inventories: members can read the characters of every profile on their teams' rosters (not someone
--- who only holds an invite; writes stay the owner's own through own_stockroom). Leaving or being removed ends it.
-CREATE POLICY team_stockroom ON stockroom_characters FOR SELECT
-  USING (EXISTS (SELECT 1 FROM stockroom_team_members m
-                  WHERE m.set_id = stockroom_characters.set_id AND m.user_id = stockroom_characters.user_id
-                    AND m.team_id IN (SELECT team_id FROM stockroom_team_access WHERE user_id = app_user_id())));
+-- The team's safehouses. house_key is "<host:port>|<world>|plot:..." (or "singleplayer|<world>|plot:...").
+CREATE TABLE stockroom_team_houses (
+  id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  team_id    uuid NOT NULL REFERENCES stockroom_teams(id) ON DELETE CASCADE,
+  house_key  text NOT NULL CHECK (length(house_key) BETWEEN 1 AND 500),
+  title      text NOT NULL CHECK (length(title) BETWEEN 1 AND 120),
+  containers integer NOT NULL DEFAULT 0 CHECK (containers >= 0),
+  items      jsonb NOT NULL DEFAULT '{}',                 -- { "Base.Axe": 3, ... } in this safehouse
+  scanned_at double precision NOT NULL DEFAULT 0,         -- the scan's in-game time (world age, hours); 0 = unknown
+  updated_by uuid REFERENCES users(id) ON DELETE SET NULL,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (team_id, house_key)
+);
+ALTER TABLE stockroom_team_houses ENABLE ROW LEVEL SECURITY;
+ALTER TABLE stockroom_team_houses FORCE  ROW LEVEL SECURITY;
+-- Members read, add and update them; the owner, or whoever imported the scan shown, removes one.
+CREATE POLICY team_houses_read ON stockroom_team_houses FOR SELECT
+  USING (team_id IN (SELECT team_id FROM stockroom_team_access WHERE user_id = app_user_id()));
+CREATE POLICY team_houses_add ON stockroom_team_houses FOR INSERT
+  WITH CHECK (team_id IN (SELECT team_id FROM stockroom_team_access WHERE user_id = app_user_id()) AND updated_by = app_user_id());
+CREATE POLICY team_houses_update ON stockroom_team_houses FOR UPDATE
+  USING (team_id IN (SELECT team_id FROM stockroom_team_access WHERE user_id = app_user_id()))
+  WITH CHECK (team_id IN (SELECT team_id FROM stockroom_team_access WHERE user_id = app_user_id()) AND updated_by = app_user_id());
+CREATE POLICY team_houses_remove ON stockroom_team_houses FOR DELETE
+  USING (team_id IN (SELECT team_id FROM stockroom_team_access WHERE user_id = app_user_id())
+     AND (updated_by = app_user_id() OR team_id IN (SELECT id FROM stockroom_teams WHERE owner_id = app_user_id())));

@@ -51,10 +51,11 @@ Browser ──► Azure Container Apps (one container, one origin)
   per item and the total ATM payout (same ATM sell % as the editor).
 - **Stockroom teams** (`server/teams.js`, migration 021): the Stockroom page's **Team** tab. A user makes a team from
   one of their profiles and owns it; their invite links (`/stockroom#join=<token>`, only a SHA-256 hash is stored,
-  expire in 1–30 days, can be turned off) let others join with one of their own profiles on the same server. Each
-  member imports their own saves, so every character stays separate; the tab shows the team's totals, each member's
-  characters and when they were last imported, and the summed inventory with who has what. Row-level security lets
-  teammates read (never change) the characters of profiles on their teams' rosters; membership lives in
+  expire in 1–30 days, can be turned off) let others join with one of their own profiles on the same server. The
+  team tracks safehouses (`stockroom_team_houses`): imports now keep each safehouse's own counts under the mod's key
+  for it (`plot:<owner>:<x>:<y>:<w>:<h>`, the same whoever scanned it), and a member's import on their team profile
+  updates the team's copy unless the team has a newer scan (the save's in-game time). So a shared base is counted
+  once and any member keeps it current. Members' own characters stay private. Membership lives in
   `stockroom_team_access` (own rows) and `stockroom_team_members` (the roster) so no policy reads its own table.
 - **Weight and ATM columns:** every item shows its script `Weight` (the game's 1.0 when unset). When a mod with an
   ATM is in the setup (Server Economy: `HZEconomySellables.lua`, mod id `ServerEconomy`), an **ATM** column shows

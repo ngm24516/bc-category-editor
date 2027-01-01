@@ -6,7 +6,10 @@
 //   GET    /api/stockroom?set=   { characters: [{ id, label, sequence, houses, items, importedAt, setId, imports }] }
 //                                 a profile's characters (and any not tied to a profile yet); all without ?set
 //   PUT    /api/stockroom        { set?, characters: [{ identity, label, sequence, houses, items }] } adds or replaces,
-//                                 ties them to the profile, and keeps a snapshot when the inventory changed
+//                                 ties them to the profile, and keeps a snapshot when the inventory changed. houses:
+//                                 [{ key, name, containers, time, items }] (key "plot:...", time the scan's in-game
+//                                 hours). On a team profile it also updates the team's safehouses: { characters,
+//                                 team: { id, name, updated, older, full } }
 //   DELETE /api/stockroom/:id    forgets one character (and its snapshots)
 //   GET    /api/stockroom/:id/history?from=&to=   the imports kept, and what changed between two of them
 //                                 (the last two by default): { snapshots, changes: { from, to, items: [[ft, before, after]] } }
@@ -14,16 +17,31 @@
 //   PUT    /api/stockroom/targets { set, targets } replaces them (kind item | category | value, see migration 016)
 import express from "express";
 import { withUser } from "./db.js";
+import { shareHouses, teamOfSet } from "./teams.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const FULL_TYPE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_.-]+$/;
-export const STOCKROOM_LIMITS = { characters: 20, items: 20000, houses: 50, snapshots: 100, targets: 500 };
+export const STOCKROOM_LIMITS = { characters: 20, items: 20000, houses: 50, houseItems: 40000, snapshots: 100, targets: 500 };
 
 class Invalid extends Error {}
 const text = (v, max, what) => {
   if (typeof v !== "string" || !v.trim() || v.length > max) throw new Invalid(`${what} must be text of up to ${max} characters`);
   return v.trim();
 };
+
+// { "Base.Axe": 3, ... } from the request, cleaned.
+function cleanItems(v, where) {
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw new Invalid("items must be an object of item counts");
+  const entries = Object.entries(v);
+  if (entries.length > STOCKROOM_LIMITS.items) throw new Invalid(`At most ${STOCKROOM_LIMITS.items} different items ${where}`);
+  const items = {};
+  for (const [ft, n] of entries) {
+    if (ft.length > 200 || !FULL_TYPE.test(ft)) throw new Invalid(`"${ft.slice(0, 60)}" isn't an item type like Base.Axe`);
+    if (!Number.isSafeInteger(n) || n < 1 || n > 1e9) throw new Invalid(`The count for ${ft} must be a whole number from 1`);
+    items[ft] = n;
+  }
+  return items;
+}
 
 // One character from the request, cleaned; throws Invalid with a message for the user.
 export function cleanCharacter(c) {
@@ -33,19 +51,26 @@ export function cleanCharacter(c) {
   const identity = text(c.identity, 300, "identity").replace(/^([^:|]+:[0-9]+):[^|]*/, "$1");
   const label = text(c.label, 200, "label");
   const sequence = Number.isSafeInteger(c.sequence) && c.sequence >= 0 ? c.sequence : 0;
-  if (!c.items || typeof c.items !== "object" || Array.isArray(c.items)) throw new Invalid("items must be an object of item counts");
-  const entries = Object.entries(c.items);
-  if (entries.length > STOCKROOM_LIMITS.items) throw new Invalid(`At most ${STOCKROOM_LIMITS.items} different items per character`);
-  const items = {};
-  for (const [ft, n] of entries) {
-    if (ft.length > 200 || !FULL_TYPE.test(ft)) throw new Invalid(`"${ft.slice(0, 60)}" isn't an item type like Base.Axe`);
-    if (!Number.isSafeInteger(n) || n < 1 || n > 1e9) throw new Invalid(`The count for ${ft} must be a whole number from 1`);
-    items[ft] = n;
-  }
-  const houses = Array.isArray(c.houses) ? c.houses.slice(0, STOCKROOM_LIMITS.houses).map(h => ({
-    name: typeof h?.name === "string" ? h.name.slice(0, 120) : "Safehouse",
-    containers: Number.isSafeInteger(h?.containers) && h.containers >= 0 ? h.containers : 0,
-  })) : [];
+  const items = cleanItems(c.items, "per character");
+  // Each safehouse: the mod's key for it ("plot:<owner>:<x>:<y>:<w>:<h>"), its title, the scan's in-game time and
+  // its own item counts. Saves imported before teams have only { name, containers }.
+  if (c.houses !== undefined && !Array.isArray(c.houses)) throw new Invalid("houses must be a list");
+  let kinds = 0;
+  const houses = (c.houses || []).slice(0, STOCKROOM_LIMITS.houses).map(h => {
+    const out = {
+      name: typeof h?.name === "string" && h.name.trim() ? h.name.trim().slice(0, 120) : "Safehouse",
+      containers: Number.isSafeInteger(h?.containers) && h.containers >= 0 ? h.containers : 0,
+    };
+    if (h?.key !== undefined) {
+      if (typeof h.key !== "string" || !/^plot:[^|]{1,200}$/.test(h.key)) throw new Invalid("A safehouse's key must look like plot:owner:x:y:w:h");
+      out.key = h.key;
+      out.time = typeof h.time === "number" && Number.isFinite(h.time) && h.time >= 0 ? h.time : 0;
+      out.items = cleanItems(h.items ?? {}, "per safehouse");
+      kinds += Object.keys(out.items).length;
+    }
+    return out;
+  });
+  if (kinds > STOCKROOM_LIMITS.houseItems) throw new Invalid(`At most ${STOCKROOM_LIMITS.houseItems} item counts over all safehouses`);
   return { identity, label, sequence, items, houses };
 }
 
@@ -202,10 +227,18 @@ export function createStockroomRouter({ pool, requireUser }) {
         row.imports = (await db.query("SELECT count(*) FROM stockroom_snapshots WHERE character_id = $1", [row.id])).rows[0].count;
         out.push(row);
       }
-      return out;
+      // A profile in a team: its safehouses update the team's (server/teams.js).
+      let team = null;
+      for (const [i, row] of out.entries()) {
+        const t = await teamOfSet(db, row.set_id);
+        if (!t) continue;
+        const r = await shareHouses(db, req.user.id, t.id, [clean[i]]);
+        team = team ? { ...team, updated: team.updated + r.updated, older: team.older + r.older, full: team.full + r.full } : { ...t, ...r };
+      }
+      return { out, team };
     });
     if (!rows) return bad(res, `You can keep up to ${STOCKROOM_LIMITS.characters} characters. Remove one first.`);
-    res.json({ characters: rows.map(characterJson) });
+    res.json({ characters: rows.out.map(characterJson), ...(rows.team ? { team: rows.team } : {}) });
   }));
 
   router.delete("/:id", async (req, res) => {

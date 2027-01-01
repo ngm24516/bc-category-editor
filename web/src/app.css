@@ -808,13 +808,14 @@
   /* Stockroom teams (the Team tab, and the dialog for joining with an invite link) */
   .tm-create { @apply flex flex-wrap items-end gap-2; }
   .tm-create label { @apply flex min-w-0 flex-1 flex-col gap-1 text-xs font-semibold; }
-  .tm-chars tr.tm-mem td { @apply pt-3; background: var(--bg); }
-  .tm-chars .tag, .sr-meta .tag { @apply rounded px-1.5 text-[10px] font-semibold tracking-wide uppercase; background: var(--accent-soft); color: var(--accent); }
-  .tm-chars .sub { @apply block text-xs; color: var(--muted); }
+  .tm-houses .sub { @apply block text-xs; color: var(--muted); }
+  .sr-table table.tm-houses td:first-child, .sr-table table.tm-houses th:first-child { @apply w-auto min-w-64 pr-3; }
+  .tm-houses td.acts { @apply text-right; }
+  .tm-houses td.acts button { @apply px-2 py-0.5 text-xs; }
   .tm-share { @apply ml-2 mr-0 w-10; }
   .tm-share i { background: var(--accent); }
   .sr-table td.tm-stale { color: var(--color-amber-600); }
-  .sr-table td.tm-stale::after { content: " ⚠"; }
+  .sr-table td.tm-stale::before { content: "⚠ "; }
   .tm-who { @apply text-xs; color: var(--muted); }
   .tm-who b { @apply font-mono font-medium; color: var(--ink); }
   .tm-manage { @apply grid gap-4 p-4 lg:grid-cols-3; }
@@ -826,6 +827,7 @@
   .tm-link input { @apply font-mono text-xs; }
   .tm-list { @apply m-0 flex list-none flex-col gap-1 p-0; }
   .tm-list li { @apply flex items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs; border-color: var(--line); }
+  .tm-member { @apply lg:grid-cols-2; }
   .tm-list li button { @apply px-2 py-0.5 text-xs; }
   .tm-leave { @apply flex flex-wrap items-center justify-between gap-3 p-4 text-sm; }
   .tm-field { @apply flex flex-col gap-1 text-xs font-semibold; }
