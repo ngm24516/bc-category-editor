@@ -20,6 +20,9 @@
       root.innerHTML = '<a class="btn discord" href="/auth/discord/login">Log in with Discord</a>';
       return;
     }
+    // Signed in with a Stockroom team invite opened while signed out (web/stockroom.html keeps it): sign-in
+    // lands on the editor, so go back to the Stockroom to finish joining.
+    try { if (localStorage.getItem("bcedit.join.v1") && location.pathname !== "/stockroom") { location.replace("/stockroom"); return; } } catch (e) { /* storage unavailable */ }
     const items = (opts.items || []).filter(i => i.show !== false);
     const visible = it => it.show !== false && (typeof it.show === "function" ? !!it.show() : true);
     const val = v => (typeof v === "function" ? v() : v);

@@ -106,11 +106,13 @@ async function loadLookup(extra = []) {
     // The setup's mod.info ids (the editor keeps them): some ATM values depend on other mods (Guns of Marz).
     let modIds = [];
     try { const v = JSON.parse(localStorage.getItem("bcedit.modids.v1") || "[]"); if (Array.isArray(v)) modIds = v.filter(x => typeof x === "string"); } catch { /* storage unavailable */ }
-    const r = await api("POST", "/api/catalog/lookup", { fullTypes: fts, modIds });
-    Object.assign(LOOK.items, r.items); Object.assign(LOOK.iconSets, r.iconSets); Object.assign(LOOK.atm, r.atm || {});
-    Object.assign(LOOK.raw, r.atmRaw || {}); Object.assign(LOOK.def, r.atmDefaults || {});
-    Object.assign(LOOK.shop, r.shop || {}); Object.assign(LOOK.bm, r.blackMarket || {});
-    for (const ft of r.atmCondition || []) LOOK.cond.add(ft);
+    for (let i = 0; i < fts.length; i += 20000) {   // the lookup takes up to 20,000 at a time
+      const r = await api("POST", "/api/catalog/lookup", { fullTypes: fts.slice(i, i + 20000), modIds });
+      Object.assign(LOOK.items, r.items); Object.assign(LOOK.iconSets, r.iconSets); Object.assign(LOOK.atm, r.atm || {});
+      Object.assign(LOOK.raw, r.atmRaw || {}); Object.assign(LOOK.def, r.atmDefaults || {});
+      Object.assign(LOOK.shop, r.shop || {}); Object.assign(LOOK.bm, r.blackMarket || {});
+      for (const ft of r.atmCondition || []) LOOK.cond.add(ft);
+    }
     for (const f of fts) if (!(f in LOOK.items)) LOOK.items[f] = null;
   } catch { /* names fall back to the item type */ }
 }
@@ -286,13 +288,15 @@ function render() {
   $("who").hidden = chars.length < 2;
   $("who").innerHTML = chars.map(x => `<option value="${esc(x.id)}">${esc(x.label)}</option>`).join("");
   if (c) $("who").value = c.id;
-  if (!c) { $("page").innerHTML = empty(); return; }
   const prog = targetProgress(c), byItem = new Map(prog.filter(x => x.t.kind === "item").map(x => [x.t.key, x]));
   const tabs = `<nav class="sr-tabs" role="tablist">
       <button role="tab" data-tab="targets" aria-selected="${tab === "targets"}">Targets${prog.length ? ` <span class="n">${prog.filter(x => x.pct >= 100).length}/${prog.length}</span>` : ""}</button>
       <button role="tab" data-tab="changes" aria-selected="${tab === "changes"}">Changes${history && history.changes && history.changes.items.length ? ` <span class="n">${history.changes.items.length}</span>` : ""}</button>
       <button role="tab" data-tab="inventory" aria-selected="${tab === "inventory"}">Inventory</button>
+      <button role="tab" data-tab="team" aria-selected="${tab === "team"}">Team${team ? ` <span class="n">${team.members.length}</span>` : ""}</button>
     </nav>`;
+  if (tab === "team") { $("page").innerHTML = tabs + renderTeam(); return; }
+  if (!c) { $("page").innerHTML = (team ? tabs : "") + empty(); return; }
   const meta = `<section class="sr-meta">
       <div><b>${esc(c.label)}</b><span class="muted-note"> · ${profile ? esc(profile.name) + " · " : ""}save #${esc(c.sequence)} · imported ${esc(new Date(c.importedAt).toLocaleString())}${c.imports ? ` · ${c.imports} import${c.imports === 1 ? "" : "s"} kept` : ""}</span></div>
       <div class="muted-note">${(c.houses || []).map(h => `${esc(h.name)} (${h.containers} containers)`).join(" · ") || "No safehouse snapshot in this save"}</div>
@@ -368,8 +372,9 @@ function nowCell(p) {
 }
 
 // The item hover card: ATM, server store, Black Market and marketplace prices for one item.
-function cardFacts(ft) {
-  const c = chars.find(x => x.id === cur), n = c ? c.items[ft] : null, it = LOOK.items[ft];
+function cardFacts(ft, scope) {
+  const c = chars.find(x => x.id === cur), it = LOOK.items[ft];
+  const n = scope === "team" && team ? team.characters.reduce((a, x) => a + (x.items[ft] || 0), 0) : c ? c.items[ft] : null;
   const f = { name: it ? it.name : ft, ft, qty: n };
   const u = atmUnit(ft);
   if (u != null) f.atm = { each: Math.floor(u + 1e-9), total: n ? Math.floor(u * n + 1e-9) : null, pct: atmPct(), condition: LOOK.cond.has(ft) };
@@ -386,13 +391,13 @@ function cardFacts(ft) {
   if (m && f.market) f.market.mine = { price: m[0], qty: m[1], undercut: undercut(ft) };
   return f;
 }
-const srCard = ItemCard.attach(document.body, ".sr-item", el => cardFacts(el.dataset.ft));
+const srCard = ItemCard.attach(document.body, ".sr-item", el => cardFacts(el.dataset.ft, el.dataset.scope));
 // Click an item: its facts and its marketplace prices per day.
 document.addEventListener("click", e => {
   const el = e.target.closest(".sr-item"); if (!el) return;
   const ft = el.dataset.ft, m = markets.find(x => x.id === mkt());
   srCard.hide();
-  PriceHistory.open({ ft, name: (LOOK.items[ft] || {}).name || ft, iconHtml: icon(ft), facts: cardFacts(ft), market: m && PRICES ? { id: m.id, name: m.name } : null });
+  PriceHistory.open({ ft, name: (LOOK.items[ft] || {}).name || ft, iconHtml: icon(ft), facts: cardFacts(ft, el.dataset.scope), market: m && PRICES ? { id: m.id, name: m.name } : null });
 });
 
 function message(html) { $("page").innerHTML = `<div class="panel"><div class="empty">${html}</div></div>`; }
@@ -424,7 +429,7 @@ async function importFiles(files) {
     toast(`Imported ${saved.map(x => x.label).join(", ")}${noSnap ? ". No safehouse snapshot yet: open Stockroom in your safehouse, let it scan, then import again." : "."}`);
   } catch (e) { return toast(e.message); }
   cmp = { from: null, to: null };
-  await loadChars(); render();
+  await loadChars(); await loadTeam(); render();
 }
 
 // ---- targets
@@ -567,6 +572,225 @@ const Picker = (() => {
   return { open };
 })();
 
+// ---- teams (server/teams.js): the owner shares an invite link; each member imports their own saves, so every
+// character and safehouse is kept and updated separately, and the Team tab adds them all up.
+const JOIN_KEY = "bcedit.join.v1";   // an invite opened while signed out, kept until it's used (account-menu.js)
+const STALE_DAYS = 3;
+let teams = [], team = null, teamInvites = [], newLink = null, tq = "", tsort = { key: "value", dir: -1 };
+const teamOfProfile = () => (profile ? teams.find(t => t.setId === profile.id) : null) || null;
+async function loadTeam() {
+  team = null; teamInvites = [];
+  try { teams = (await api("GET", "/api/stockroom/teams")).teams; } catch { teams = []; return; }
+  const t = teamOfProfile();
+  if (!t) return;
+  try { team = await api("GET", `/api/stockroom/teams/${encodeURIComponent(t.id)}`); } catch { team = null; return; }
+  if (team.team.role === "owner") {
+    try { teamInvites = (await api("GET", `/api/stockroom/teams/${encodeURIComponent(t.id)}/invites`)).invites; } catch { teamInvites = []; }
+  }
+  await loadLookup(team.characters.flatMap(c => Object.keys(c.items)));
+}
+const ago = t => {
+  const s = (Date.now() - new Date(t).getTime()) / 1000;
+  return s < 3600 ? `${Math.max(1, Math.round(s / 60))} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} d ago`;
+};
+const stale = t => Date.now() - new Date(t).getTime() > STALE_DAYS * 86400e3;
+const valueOf = items => Object.entries(items).reduce((a, [ft, n]) => { const u = unitValue(ft); return u != null ? a + u * n : a; }, 0);
+// The team's items summed over every character: ft -> { n, by: Map(memberId -> n) }.
+function teamItems() {
+  const sum = new Map();
+  for (const c of team.characters) {
+    for (const [ft, n] of Object.entries(c.items)) {
+      let x = sum.get(ft); if (!x) sum.set(ft, x = { n: 0, by: new Map() });
+      x.n += n; x.by.set(c.memberId, (x.by.get(c.memberId) || 0) + n);
+    }
+  }
+  return sum;
+}
+
+function renderTeamStart() {
+  if (!profile) return `<section class="panel"><div class="empty">Teams are made from a profile. Make one in the <a href="/#settings">editor</a> first.</div></section>`;
+  return `<section class="panel"><div class="sr-empty">
+    <h3>Stockroom teams</h3>
+    <p>Share your stockroom with the people you play with. Make a team from <b>${esc(profile.name)}</b> and you're its owner: you get an invite link to send to your teammates.</p>
+    <p>Everyone imports their own Stockroom save, so each safehouse is kept and updated on its own, and this tab adds the whole team up.</p>
+    <form class="tm-create" id="tmCreate" autocomplete="off"><label>Team name <input id="tmName" maxlength="80" required value="${esc(profile.name)}"></label>
+      <button class="primary">Create team</button></form>
+    <p class="muted">Got an invite link from a teammate? Open it, and you'll be asked which profile to join with.</p>
+  </div></section>`;
+}
+
+function renderTeam() {
+  if (!team) return renderTeamStart();
+  const T = team.team, owner = T.role === "owner", m = markets.find(x => x.id === mkt());
+  const sum = teamItems(), name = new Map(team.members.map(x => [x.id, x.name]));
+  const totalQty = [...sum.values()].reduce((a, x) => a + x.n, 0);
+  const totalVal = PRICES ? [...sum.entries()].reduce((a, [ft, x]) => { const u = unitValue(ft); return u != null ? a + u * x.n : a; }, 0) : 0;
+  const houses = team.characters.reduce((a, c) => a + (c.houses || []).length, 0);
+  const card = (k, v, sub = "") => `<div class="card"><div class="k">${k}</div><div class="v">${v}</div>${sub ? `<div class="muted-note">${sub}</div>` : ""}</div>`;
+
+  // Members and their characters, each on its own row with its own totals.
+  const memberRows = team.members.map(mem => {
+    const cs = team.characters.filter(c => c.memberId === mem.id);
+    const head = `<tr class="tm-mem"><td colspan="6"><b>${esc(mem.name)}</b>${mem.role === "owner" ? ' <span class="tag">Owner</span>' : ""}${mem.you ? ' <span class="tag">You</span>' : ""}
+      <span class="muted-note"> · joined ${esc(new Date(mem.joinedAt).toLocaleDateString())}</span></td></tr>`;
+    if (!cs.length) return head + `<tr><td></td><td colspan="5" class="muted">${mem.you ? "You haven't imported a Stockroom save on this profile yet. Use <b>Import Stockroom save…</b> at the top right." : "Hasn't imported a Stockroom save yet."}</td></tr>`;
+    return head + cs.map(c => {
+      const n = Object.values(c.items).reduce((a, x) => a + x, 0), v = PRICES ? valueOf(c.items) : null;
+      const share = totalVal && v != null ? v / totalVal * 100 : totalQty ? n / totalQty * 100 : 0;
+      return `<tr><td></td><td><span class="nm1">${esc(c.label)}</span><span class="sub">${(c.houses || []).map(x => esc(x.name)).join(" · ") || "No safehouse snapshot yet"}</span></td>
+        <td class="num">${Object.keys(c.items).length.toLocaleString()}</td><td class="num">${n.toLocaleString()}</td>
+        <td class="num">${v != null ? money(Math.round(v)) : '<span class="muted">–</span>'}<span class="mini tm-share" title="${Math.round(share)}% of the team's ${totalVal ? "value" : "items"}"><i style="width:${share.toFixed(0)}%"></i></span></td>
+        <td class="num${stale(c.importedAt) ? " tm-stale" : ""}" title="${esc(new Date(c.importedAt).toLocaleString())}">${esc(ago(c.importedAt))}</td></tr>`;
+    }).join("");
+  }).join("");
+
+  // The team's inventory: every item summed, with who has it.
+  const rows = [...sum.entries()].map(([ft, x]) => {
+    const it = LOOK.items[ft], u = unitValue(ft);
+    return { ft, n: x.n, by: [...x.by.entries()].sort((a, b) => b[1] - a[1]), name: it ? it.name : ft, value: u != null ? u * x.n : null, holders: x.by.size };
+  });
+  const needle = tq.trim().toLowerCase();
+  const val = r => tsort.key === "name" ? r.name.toLowerCase() : r[tsort.key];
+  const shown = rows.filter(r => !needle || r.name.toLowerCase().includes(needle) || r.ft.toLowerCase().includes(needle)).sort((a, b) => {
+    const va = val(a), vb = val(b);
+    if (va == null || vb == null) return va == null ? (vb == null ? a.name.localeCompare(b.name) : 1) : -1;
+    return (typeof va === "string" ? va.localeCompare(vb) : va - vb) * tsort.dir;
+  });
+  const th = (k, label, cls = "") => `<th class="${cls}"><button class="sorter${tsort.key === k ? " on" : ""}" data-tsort="${k}" data-dir="${tsort.key === k ? (tsort.dir < 0 ? "desc" : "asc") : ""}">${label}</button></th>`;
+  const who = r => r.by.slice(0, 3).map(([id, n]) => `${esc(name.get(id) || "?")} <b>${n.toLocaleString()}</b>`).join(" · ") + (r.by.length > 3 ? ` · +${r.by.length - 3} more` : "");
+  const LIMIT = 2000;
+
+  const manage = owner ? `
+    <section class="panel">
+      <h2>Invite and manage</h2>
+      <div class="tm-manage">
+        <div class="tm-box">
+          <h3>Invite link</h3>
+          <p class="muted-note">Whoever opens it and signs in with Discord can join with one of their profiles${T.server ? ` on <b>${esc(T.server.name)}</b>` : ""}. They'll see the team's stockroom; only you can invite or remove people.</p>
+          <div class="tm-row"><select id="tmDays" aria-label="Link expires"><option value="1">Expires in 1 day</option><option value="7" selected>Expires in 7 days</option><option value="30">Expires in 30 days</option></select>
+            <button class="primary" data-tm="invite">Create invite link</button></div>
+          ${newLink ? `<div class="tm-row tm-link"><input readonly id="tmLink" value="${esc(newLink)}" aria-label="Invite link"><button data-tm="copy">Copy</button></div>
+            <p class="muted-note">Copy it now: for safety it's shown only this once. You can make another any time.</p>` : ""}
+          ${teamInvites.length ? `<ul class="tm-list">${teamInvites.map(i => `<li><span>Link made ${esc(new Date(i.createdAt).toLocaleDateString())} · expires ${esc(new Date(i.expiresAt).toLocaleDateString())} · ${i.joined} joined</span>
+            <button data-tm="revoke" data-id="${esc(i.id)}">Turn off</button></li>`).join("")}</ul>` : ""}
+        </div>
+        <div class="tm-box">
+          <h3>Members <span class="n">${team.members.length}</span></h3>
+          <ul class="tm-list">${team.members.map(x => `<li><span><b>${esc(x.name)}</b>${x.role === "owner" ? " · owner" : ""}</span>${x.role === "owner" ? "" : `<button data-tm="remove" data-id="${esc(x.id)}" data-name="${esc(x.name)}">Remove</button>`}</li>`).join("")}</ul>
+        </div>
+        <div class="tm-box">
+          <h3>Team</h3>
+          <form class="tm-row" id="tmRename" autocomplete="off"><input id="tmRenameIn" maxlength="80" required value="${esc(T.name)}" aria-label="Team name"><button>Rename</button></form>
+          <p class="muted-note">Ending the team stops the sharing. Everyone keeps their own stockroom.</p>
+          <div><button data-tm="end">End the team</button></div>
+        </div>
+      </div>
+    </section>` : `
+    <section class="panel tm-leave"><div><b>${esc(T.owner.name)}</b> runs this team. Only item counts are shared, and nobody else can change your stockroom.</div>
+      <button data-tm="leave">Leave the team</button></section>`;
+
+  return `
+    <section class="sr-meta"><div><b>${esc(T.name)}</b><span class="muted-note"> · ${owner ? "your team" : `${esc(T.owner.name)}'s team`}${T.server ? ` · ${esc(T.server.name)}` : ""} · you share ${esc(profile.name)}</span></div>
+      <div class="muted-note">Each member imports their own save; every character is updated on its own.</div></section>
+    <section class="cards" aria-label="Team totals">
+      ${card("Members", team.members.length.toLocaleString())}
+      ${card("Characters", team.characters.length.toLocaleString(), `${houses.toLocaleString()} safehouse${houses === 1 ? "" : "s"}`)}
+      ${card("Item types", sum.size.toLocaleString())}
+      ${card("Items", totalQty.toLocaleString())}
+      ${card("Market value", PRICES ? money(Math.round(totalVal)) : "–", PRICES && m ? `at average daily lows on ${esc(m.name)}` : "")}
+    </section>
+    <section class="panel">
+      <h2>Members and characters <span class="n">${team.characters.length}</span></h2>
+      <div class="sr-table"><table class="grid tm-chars"><thead><tr><th></th><th>Character</th><th class="num">Types</th><th class="num">Items</th><th class="num">Value</th><th class="num">Imported</th></tr></thead>
+      <tbody>${memberRows}</tbody></table></div>
+      ${team.characters.some(c => stale(c.importedAt)) ? `<p class="muted-note sr-note">Imports older than ${STALE_DAYS} days are marked: those totals may be out of date.</p>` : ""}
+    </section>
+    ${manage}
+    <section class="panel">
+      <h2>Team inventory <span class="n">${shown.length.toLocaleString()}</span><span class="spacer"></span>
+        <input type="search" id="tq" placeholder="Search the team's stockroom" value="${esc(tq)}" aria-label="Search the team's stockroom"></h2>
+      ${!rows.length ? '<div class="empty muted">Nothing here yet. The team\'s items show up once members import their Stockroom saves.</div>' : `
+      <div class="sr-table"><table class="grid"><thead><tr><th></th>${th("name", "Item")}${th("n", "Qty", "num")}${th("holders", "Who has it")}${th("value", "Value", "num")}</tr></thead><tbody>
+      ${shown.slice(0, LIMIT).map(r => `<tr><td>${icon(r.ft)}</td><td class="sr-item" data-ft="${esc(r.ft)}" data-scope="team"><span class="nm1">${esc(r.name)}</span><span class="sub mono">${esc(r.ft)}</span></td>
+        <td class="num">${r.n.toLocaleString()}</td><td class="tm-who">${who(r)}</td>
+        <td class="num">${r.value != null ? `<b>${money(Math.round(r.value))}</b>` : '<span class="muted">–</span>'}</td></tr>`).join("")}
+      </tbody></table></div>
+      ${shown.length > LIMIT ? `<p class="empty muted">Showing ${LIMIT.toLocaleString()} of ${shown.length.toLocaleString()} item types. Search to narrow it down.</p>` : ""}
+      ${!shown.length ? `<p class="empty muted">Nothing matches that search.</p>` : ""}`}
+    </section>`;
+}
+
+async function teamAction(b) {
+  const T = team && team.team, base = T ? `/api/stockroom/teams/${encodeURIComponent(T.id)}` : "";
+  const sure = label => { if (b.dataset.sure) return true; b.dataset.sure = "1"; b.textContent = label; b.classList.add("danger"); return false; };
+  try {
+    switch (b.dataset.tm) {
+      case "invite": newLink = (await api("POST", `${base}/invites`, { days: Number($("tmDays").value) })).link; break;
+      case "copy": try { await navigator.clipboard.writeText(newLink); toast("Invite link copied"); } catch { $("tmLink").select(); } return;
+      case "revoke": await api("DELETE", `${base}/invites/${encodeURIComponent(b.dataset.id)}`); toast("That link doesn't work any more"); break;
+      case "remove": if (!sure(`Remove ${b.dataset.name}?`)) return; await api("DELETE", `${base}/members/${encodeURIComponent(b.dataset.id)}`); toast(`Removed ${b.dataset.name}`); break;
+      case "leave": {
+        if (!sure("Leave this team?")) return;
+        const me = team.members.find(x => x.you);
+        await api("DELETE", `${base}/members/${encodeURIComponent(me.id)}`); toast(`You left ${T.name}`); break;
+      }
+      case "end": if (!sure(`End ${T.name} for everyone?`)) return; await api("DELETE", base); newLink = null; toast(`${T.name} has ended`); break;
+    }
+  } catch (e) { toast(e.message); }
+  await loadTeam(); render();
+}
+
+// ---- joining with an invite link: /stockroom#join=<token>
+function pendingJoin() {
+  const m = /^#join=([A-Za-z0-9_-]{32})$/.exec(location.hash);
+  if (m) { try { localStorage.setItem(JOIN_KEY, m[1]); } catch { /* storage unavailable */ } window.history.replaceState(null, "", location.pathname); return m[1]; }
+  try { return localStorage.getItem(JOIN_KEY); } catch { return null; }
+}
+const forgetJoin = () => { try { localStorage.removeItem(JOIN_KEY); } catch { /* storage unavailable */ } };
+async function openJoin(token) {
+  let info;
+  try { info = await api("POST", "/api/stockroom/teams/invite", { token }); } catch (e) { forgetJoin(); return toast(e.message); }
+  const T = info.team;
+  if (info.member) {
+    forgetJoin();
+    const t = teams.find(x => x.id === T.id);
+    if (t && (!profile || profile.id !== t.setId)) await switchProfile(t.setId);
+    tab = "team"; render(); return toast(`You're already in ${T.name}.`);
+  }
+  const taken = new Set(teams.map(t => t.setId));
+  const fits = profiles.filter(p => !taken.has(p.id) && (!T.server || (p.server && p.server.id === T.server.id)));
+  let box = $("joinModal");
+  if (!box) { box = document.createElement("div"); box.className = "modal"; box.id = "joinModal"; document.body.appendChild(box); }
+  box.innerHTML = `<form class="box" role="dialog" aria-modal="true" aria-labelledby="joinTitle" autocomplete="off">
+    <h2 id="joinTitle">Join ${esc(T.name)}</h2>
+    <p><b>${esc(T.owner.name)}</b> invited you to their Stockroom team${T.server ? ` on <b>${esc(T.server.name)}</b>` : ""}. It has ${T.members} member${T.members === 1 ? "" : "s"}.</p>
+    <p class="muted-note">The team sees the item counts of your characters on the profile you join with, and the total of everyone's. Nobody else can change your stockroom, and you can leave any time.</p>
+    <label class="tm-field">Join with
+      <select id="joinSet">${fits.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("")}
+        <option value="">A new profile: ${esc(T.name)}</option></select></label>
+    ${T.server && fits.length < profiles.length ? `<p class="muted-note">Only profiles on ${esc(T.server.name)} that aren't in a team already are listed.</p>` : ""}
+    <div class="acts"><button type="button" id="joinCancel">Not now</button><button class="primary" id="joinGo">Join the team</button></div>
+  </form>`;
+  box.classList.add("on");
+  box.querySelector("#joinCancel").onclick = () => { forgetJoin(); box.classList.remove("on"); };
+  box.querySelector("form").onsubmit = async e => {
+    e.preventDefault();
+    const go = box.querySelector("#joinGo"); go.disabled = true;
+    try {
+      let set = box.querySelector("#joinSet").value;
+      if (!set) set = (await api("POST", "/api/sets", { name: T.name.slice(0, 80), serverId: T.server ? T.server.id : null, overrides: {}, definitions: {} })).id;
+      await api("POST", "/api/stockroom/teams/join", { token, set });
+      forgetJoin(); box.classList.remove("on");
+      await switchProfile(set); tab = "team"; render();
+      toast(chars.length ? `You joined ${T.name}. Your characters on this profile now count toward the team.` : `You joined ${T.name}. Import your Stockroom save to add your safehouse to the team.`);
+    } catch (err) { go.disabled = false; toast(err.message); }
+  };
+}
+async function switchProfile(id) {
+  await loadProfile(id); cmp = { from: null, to: null };
+  await Promise.all([loadPrices(), loadTargets()]); await loadChars(); await loadTeam();
+}
+
 // ---- events
 // Stockroom saves live in %USERPROFILE%\Zomboid\Lua\Stockroom. With the Zomboid folder connected (on the
 // editor's Profile settings), the file window opens right there; otherwise it's the browser's own file input.
@@ -578,10 +802,7 @@ async function pickImport() {
 $("btnImport").onclick = pickImport;
 $("fileIn").addEventListener("change", e => { const f = [...e.target.files]; e.target.value = ""; if (f.length) importFiles(f); });
 $("who").onchange = async () => { cur = $("who").value; cmp = { from: null, to: null }; await loadLookup(); await loadHistory(); render(); };
-$("prof").onchange = async () => {
-  await loadProfile($("prof").value); cmp = { from: null, to: null };
-  await Promise.all([loadPrices(), loadTargets()]); await loadChars(); render();
-};
+$("prof").onchange = async () => { await switchProfile($("prof").value); render(); };
 
 $("page").addEventListener("click", async e => {
   const pk = e.target.closest("[data-pick]");
@@ -590,6 +811,10 @@ $("page").addEventListener("click", async e => {
   if (tb) { tab = tb.dataset.tab; return render(); }
   const del = e.target.closest("[data-tgdel]");
   if (del) return saveTargets(targets.filter(t => tKey(t) !== del.dataset.tgdel), "Target removed");
+  const tm = e.target.closest("[data-tm]");
+  if (tm) return teamAction(tm);
+  const ts = e.target.closest("[data-tsort]");
+  if (ts) { const k = ts.dataset.tsort; tsort = tsort.key === k ? { key: k, dir: -tsort.dir } : { key: k, dir: k === "name" ? 1 : -1 }; return render(); }
   const s = e.target.closest("[data-sort]");
   if (s) { const k = s.dataset.sort; sort = sort.key === k ? { key: k, dir: -sort.dir } : { key: k, dir: k === "name" ? 1 : -1 }; return render(); }
   if (e.target.closest("[data-copy]")) return copyText(FOLDER);
@@ -603,9 +828,24 @@ $("page").addEventListener("click", async e => {
   }
 });
 $("page").addEventListener("input", e => {
-  if (e.target.id !== "q") return;
-  q = e.target.value; const pos = e.target.selectionStart;
-  render(); const n = $("q"); n.focus(); n.setSelectionRange(pos, pos);
+  const id = e.target.id;
+  if (id !== "q" && id !== "tq") return;
+  if (id === "q") q = e.target.value; else tq = e.target.value;
+  const pos = e.target.selectionStart;
+  render(); const n = $(id); n.focus(); n.setSelectionRange(pos, pos);
+});
+$("page").addEventListener("submit", async e => {
+  e.preventDefault();
+  try {
+    if (e.target.id === "tmCreate") {
+      await api("POST", "/api/stockroom/teams", { set: profile.id, name: $("tmName").value });
+      toast("Team created. Make an invite link below and send it to your teammates.");
+    } else if (e.target.id === "tmRename") {
+      await api("PATCH", `/api/stockroom/teams/${encodeURIComponent(team.team.id)}`, { name: $("tmRenameIn").value });
+      toast("Team renamed");
+    } else return;
+  } catch (err) { return toast(err.message); }
+  await loadTeam(); render();
 });
 $("page").addEventListener("change", async e => {
   if (e.target.dataset.tgset) {
@@ -630,15 +870,19 @@ $("page").addEventListener("change", async e => {
     ] },
     { label: "Admin dashboard", href: "/admin", show: !!me && me.role === "admin" },
   ] });
-  if (!me) return message("Sign in to see your stockroom. Use <b>Log in with Discord</b> at the top right.");
+  const join = pendingJoin();
+  if (!me) return message(join ? "You've been invited to a Stockroom team. Sign in with <b>Log in with Discord</b> at the top right to join it."
+    : "Sign in to see your stockroom. Use <b>Log in with Discord</b> at the top right.");
   try {
     const m = await api("GET", "/api/markets");
     markets = m.markets; choice = m.choice; sellers = m.sellerNames || [];
     await loadProfile();
     await Promise.all([loadPrices(), loadTargets()]);
     await loadChars();
+    await loadTeam();
   } catch (e) { return message(esc(e.message)); }
   render();
+  if (join) openJoin(join);
 })();
 </script>
 </body>
