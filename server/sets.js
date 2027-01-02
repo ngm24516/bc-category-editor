@@ -83,7 +83,7 @@ function cleanBody(body, { partial }) {
 }
 
 async function writeMods(db, setId, userId, mods) {
-  await db.query("DELETE FROM set_mods WHERE set_id = $1", [setId]);
+  await db.query("DELETE FROM set_mods WHERE set_id = $1 AND user_id = app_user_id()", [setId]);
   if (!mods.length) return;
   const known = await db.query("SELECT id FROM mods WHERE id = ANY($1::uuid[]) AND kind = 'workshop'", [mods]);
   if (known.rowCount !== mods.length) throw new BadRequest("mods contains an id that isn't in the catalog");
@@ -93,8 +93,8 @@ async function writeMods(db, setId, userId, mods) {
 }
 
 async function writeContents(db, setId, userId, overrides, definitions) {
-  await db.query("DELETE FROM overrides WHERE set_id = $1", [setId]);
-  await db.query("DELETE FROM custom_categories WHERE set_id = $1", [setId]);
+  await db.query("DELETE FROM overrides WHERE set_id = $1 AND user_id = app_user_id()", [setId]);
+  await db.query("DELETE FROM custom_categories WHERE set_id = $1 AND user_id = app_user_id()", [setId]);
   if (overrides.length) {
     await db.query(
       `INSERT INTO overrides (set_id, user_id, item, category)
@@ -129,11 +129,11 @@ async function checkServer(db, serverId) {
 async function readSet(db, id) {
   const { rows } = await db.query(
     `SELECT id, name, blacklist, version, created_at, updated_at, server_id, player_name, marketplace_id, seller_names, economy
-       FROM category_sets WHERE id = $1`, [id]);
+       FROM category_sets WHERE id = $1 AND user_id = app_user_id()`, [id]);
   if (!rows[0]) return null;
-  const o = await db.query("SELECT item, category FROM overrides WHERE set_id = $1", [id]);
-  const d = await db.query("SELECT category_id, display_name FROM custom_categories WHERE set_id = $1", [id]);
-  const m = await db.query("SELECT mod_id FROM set_mods WHERE set_id = $1 ORDER BY position", [id]);
+  const o = await db.query("SELECT item, category FROM overrides WHERE set_id = $1 AND user_id = app_user_id()", [id]);
+  const d = await db.query("SELECT category_id, display_name FROM custom_categories WHERE set_id = $1 AND user_id = app_user_id()", [id]);
+  const m = await db.query("SELECT mod_id FROM set_mods WHERE set_id = $1 AND user_id = app_user_id() ORDER BY position", [id]);
   const s = rows[0];
   return {
     id: s.id, name: s.name, blacklist: s.blacklist, version: s.version,
@@ -189,7 +189,7 @@ export function createSetsRouter({ pool, requireUser }) {
               (SELECT count(*) FROM overrides o WHERE o.set_id = s.id)::int AS override_count,
               (SELECT count(*) FROM custom_categories c WHERE c.set_id = s.id)::int AS definition_count,
               (SELECT count(*) FROM set_mods sm WHERE sm.set_id = s.id)::int AS mod_count
-         FROM category_sets s LEFT JOIN servers sv ON sv.id = s.server_id ORDER BY s.updated_at DESC`));
+         FROM category_sets s LEFT JOIN servers sv ON sv.id = s.server_id WHERE s.user_id = app_user_id() ORDER BY s.updated_at DESC`));
     res.json(sets.rows.map(r => ({ id: r.id, name: r.name, version: r.version, updatedAt: r.updated_at,
       playerName: r.player_name, server: r.server_id ? { id: r.server_id, name: r.server_name } : null,
       overrideCount: r.override_count, definitionCount: r.definition_count, modCount: r.mod_count })));
@@ -233,11 +233,11 @@ export function createSetsRouter({ pool, requireUser }) {
                 server_id = CASE WHEN $5 THEN $6::uuid ELSE server_id END,
                 player_name = CASE WHEN $7 THEN $8 ELSE player_name END,
                 version = version + 1, updated_at = now()
-          WHERE id = $1 AND version = $2
+          WHERE id = $1 AND version = $2 AND user_id = app_user_id()
           RETURNING id`, [id, req.body.version, b.name ?? null, b.blacklist ?? null,
         "serverId" in b, b.serverId ?? null, "playerName" in b, b.playerName ?? null]);
       if (!upd.rowCount) {
-        const exists = await db.query("SELECT version FROM category_sets WHERE id = $1", [id]);
+        const exists = await db.query("SELECT version FROM category_sets WHERE id = $1 AND user_id = app_user_id()", [id]);
         return exists.rowCount ? { conflict: exists.rows[0].version } : null;
       }
       await writeContents(db, id, req.user.id, b.overrides, b.definitions);
@@ -295,7 +295,7 @@ export function createSetsRouter({ pool, requireUser }) {
         const ok = await db.query("SELECT 1 FROM marketplaces WHERE id = $1 AND enabled", [b.marketplaceId]);
         if (!ok.rowCount) throw new BadRequest("No such marketplace");
       }
-      const upd = await db.query(`UPDATE category_sets SET ${set.join(", ")} WHERE id = $1`, vals);
+      const upd = await db.query(`UPDATE category_sets SET ${set.join(", ")} WHERE id = $1 AND user_id = app_user_id()`, vals);
       return upd.rowCount ? readSet(db, id) : null;
     });
     if (!result) return res.status(404).json({ error: "not_found" });
@@ -304,7 +304,7 @@ export function createSetsRouter({ pool, requireUser }) {
 
   router.delete("/:id", run(async (req, res) => {
     const id = idParam(req, res); if (!id) return;
-    const del = await withUser(pool, req.user.id, db => db.query("DELETE FROM category_sets WHERE id = $1 RETURNING name", [id]));
+    const del = await withUser(pool, req.user.id, db => db.query("DELETE FROM category_sets WHERE id = $1 AND user_id = app_user_id() RETURNING name", [id]));
     if (!del.rowCount) return res.status(404).json({ error: "not_found" });
     // A trail in the app's logs: which account deleted which profile (ids only, plus the profile's name).
     console.info(JSON.stringify({ event: "profile_deleted", userId: req.user.id, discordId: req.user.discord_id, setId: id, name: del.rows[0].name }));

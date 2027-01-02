@@ -7,6 +7,9 @@ sign-in and Postgres, deployed as one container to Azure Container Apps. See REA
 
 - **Every query on user data goes through `withUser(pool, req.user.id, fn)`** (server/db.js). Row-level
   security depends on it. Never take a user id from the request body, query string or URL.
+- **And every such query also says `user_id = app_user_id()`** (or reaches the rows only through a row already
+  checked that way). Row-level security alone is not enough: Azure's Postgres server admin has BYPASSRLS, and a
+  role like that ignores every policy. The tests run a second time as such a role (`bc_bypass`) to prove it.
 - **Schema changes are new files** in `db/migrations/` (`NNN_description.sql`). Never edit a migration that
   is on `main`. New user-data tables get `user_id`, `ENABLE` + `FORCE ROW LEVEL SECURITY`, and a policy on
   `app_user_id()`, like 001_init.sql.
@@ -36,6 +39,7 @@ sign-in and Postgres, deployed as one container to Azure Container Apps. See REA
 npm run lint
 python3 -m unittest discover -s importer/tests
 TEST_DATABASE_URL=postgres://bc_app:bc_app@localhost:5432/bceditor_test npm test
+TEST_DATABASE_URL=postgres://bc_bypass:bc_bypass@localhost:5432/bceditor_bypass_test npm test
 TEST_DATABASE_URL=postgres://bc_app:bc_app@localhost:5432/bceditor_test python3 -m unittest discover -s importer/tests
 ```
 

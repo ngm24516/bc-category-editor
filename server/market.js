@@ -108,8 +108,8 @@ export function createMarketRouter({ pool, requireUser, config }) {
     let choice = null, sellerNames = [];
     if (req.user) {
       [choice, sellerNames] = await withUser(pool, req.user.id, async db => [
-        (await db.query("SELECT marketplace_id FROM user_marketplaces")).rows[0]?.marketplace_id ?? null,
-        (await db.query("SELECT names FROM user_seller_names")).rows[0]?.names ?? []]);
+        (await db.query("SELECT marketplace_id FROM user_marketplaces WHERE user_id = app_user_id()")).rows[0]?.marketplace_id ?? null,
+        (await db.query("SELECT names FROM user_seller_names WHERE user_id = app_user_id()")).rows[0]?.names ?? []]);
     }
     res.json({ markets: rows.map(r => marketJson(r, false)), choice, sellerNames });
   });
@@ -196,7 +196,7 @@ export function createMarketRouter({ pool, requireUser, config }) {
                         ON CONFLICT (user_id) DO UPDATE SET marketplace_id = EXCLUDED.marketplace_id, chosen_at = now()`,
         [req.user.id, id]);
       } else {
-        await db.query("DELETE FROM user_marketplaces");
+        await db.query("DELETE FROM user_marketplaces WHERE user_id = app_user_id()");
       }
     });
     res.json({ choice: id });

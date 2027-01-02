@@ -31,7 +31,7 @@ async function usage(db) {
   const { rows: [u] } = await db.query(
     `SELECT coalesce(sum(new_jobs) FILTER (WHERE kind = 'mod'), 0)::int AS mods,
             count(*) FILTER (WHERE kind = 'collection')::int AS collections
-       FROM import_requests WHERE created_at > now() - interval '24 hours'`);
+       FROM import_requests WHERE user_id = app_user_id() AND created_at > now() - interval '24 hours'`);
   return u;
 }
 
@@ -39,7 +39,7 @@ const ITEM_SQL = `
   SELECT i.workshop_id, i.title, i.skipped, i.mod_id AS ready_mod, i.job_id, j.status AS job_status, j.error,
          j.mod_id AS job_mod, j.finished_at
     FROM import_request_items i LEFT JOIN import_jobs j ON j.id = i.job_id
-   WHERE i.request_id = $1 ORDER BY i.title NULLS LAST, i.workshop_id`;
+   WHERE i.request_id = $1 AND i.user_id = app_user_id() ORDER BY i.title NULLS LAST, i.workshop_id`;
 
 function itemJson(r) {
   let status, modId = null;
@@ -52,7 +52,7 @@ function itemJson(r) {
 }
 
 async function readRequest(db, id) {
-  const { rows: [q] } = await db.query("SELECT id, kind, workshop_id, title, new_jobs, created_at FROM import_requests WHERE id = $1", [id]);
+  const { rows: [q] } = await db.query("SELECT id, kind, workshop_id, title, new_jobs, created_at FROM import_requests WHERE id = $1 AND user_id = app_user_id()", [id]);
   if (!q) return null;
   const items = (await db.query(ITEM_SQL, [id])).rows.map(itemJson);
   return { id: q.id, kind: q.kind, workshopId: q.workshop_id, title: q.title, createdAt: q.created_at, items };
@@ -83,7 +83,7 @@ export function createImportsRouter({ pool, requireUser, steam }) {
 
   router.get("/imports", run(async (req, res) => {
     const out = await withUser(pool, req.user.id, async db => {
-      const { rows } = await db.query("SELECT id FROM import_requests ORDER BY created_at DESC LIMIT 20");
+      const { rows } = await db.query("SELECT id FROM import_requests WHERE user_id = app_user_id() ORDER BY created_at DESC LIMIT 20");
       const requests = [];
       for (const r of rows) requests.push(await readRequest(db, r.id));
       const u = await usage(db);

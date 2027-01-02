@@ -95,6 +95,11 @@ export async function startHarness({ fetchImpl } = {}) {
   await resetDb();
 
   const pool = createPool(DB_URL);
+  // false when the test database role skips row-level security (a superuser, or BYPASSRLS like Azure's server
+  // admin). Tests that query the database directly to prove row-level security skip those checks then; every API
+  // check still runs, which proves the app's own user_id filters (TEST_BYPASS_DATABASE_URL in CI runs it that way).
+  const rlsEnforced = (await pool.query(
+    "SELECT NOT (rolsuper OR rolbypassrls) AS on FROM pg_roles WHERE rolname = current_user")).rows[0].on;
   const server = http.createServer();
   const appUrl = await listen(server);
   const config = loadConfig({
@@ -133,7 +138,7 @@ export async function startHarness({ fetchImpl } = {}) {
   }
 
   return {
-    appUrl, pool, resetDb, login, api, cookiesFrom, DB_URL,
+    appUrl, pool, resetDb, login, api, cookiesFrom, DB_URL, rlsEnforced,
     stop: async () => { server.close(); discord.close(); steamServer.close(); await pool.end(); },
   };
 }
