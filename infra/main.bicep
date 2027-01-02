@@ -24,13 +24,20 @@ param image string = 'ghcr.io/ngm24516/bc-category-editor:main'
 @description('Importer image (SteamCMD + Python) for the import and update-check jobs. The pipeline replaces it on every deploy.')
 param importerImage string = 'ghcr.io/ngm24516/bc-category-editor-importer:main'
 
+@description('Postgres role the app and its jobs connect as: one without BYPASSRLS, made by db/app-role.sql (docs/SETUP-AZURE.md section 13). Empty: the admin login, which skips row-level security.')
+param appDbLogin string = ''
+
+@secure()
+@description('Password of appDbLogin.')
+param appDbPassword string = ''
+
 @description('Production\'s custom domain, e.g. bettercontainers.app. Empty: production uses its Container Apps address.')
 param prodDomain string = ''
 
 @description('Name of the managed certificate for prodDomain in the Container Apps environment (made when the domain was added in the portal; see docs/SETUP-AZURE.md section 12). Both this and prodDomain must be set, or this deploy removes the domain from the app.')
 param prodCertificateName string = ''
 
-@description('Postgres administrator login (also used by the app for now).')
+@description('Postgres administrator login (the app uses appDbLogin instead once it is set).')
 param postgresAdminLogin string = 'bcadmin'
 
 @secure()
@@ -110,6 +117,10 @@ resource pgAllowAzure 'Microsoft.DBforPostgreSQL/flexibleServers/firewallRules@2
   }
 }
 
+// The app and its jobs connect as appDbLogin once it exists; the admin login only as a fallback.
+var dbLogin = empty(appDbLogin) ? postgresAdminLogin : appDbLogin
+var dbPassword = empty(appDbLogin) ? postgresAdminPassword : appDbPassword
+
 var environments = [
   { name: 'staging', database: 'bceditor_staging', maxReplicas: 1 }
   { name: 'prod', database: 'bceditor_prod', maxReplicas: 2 }
@@ -145,7 +156,7 @@ resource apps 'Microsoft.App/containerApps@2024-03-01' = [for (e, i) in environm
       secrets: [
         {
           name: 'database-url'
-          value: 'postgres://${postgresAdminLogin}:${uriComponent(postgresAdminPassword)}@${pg.properties.fullyQualifiedDomainName}:5432/${e.database}?sslmode=require'
+          value: 'postgres://${dbLogin}:${uriComponent(dbPassword)}@${pg.properties.fullyQualifiedDomainName}:5432/${e.database}?sslmode=require'
         }
         {
           name: 'discord-client-secret'
@@ -213,7 +224,7 @@ resource importJobs 'Microsoft.App/jobs@2024-03-01' = [for (e, i) in environment
       secrets: [
         {
           name: 'database-url'
-          value: 'postgres://${postgresAdminLogin}:${uriComponent(postgresAdminPassword)}@${pg.properties.fullyQualifiedDomainName}:5432/${e.database}?sslmode=require'
+          value: 'postgres://${dbLogin}:${uriComponent(dbPassword)}@${pg.properties.fullyQualifiedDomainName}:5432/${e.database}?sslmode=require'
         }
       ]
       eventTriggerConfig: {
@@ -271,7 +282,7 @@ resource updateJobs 'Microsoft.App/jobs@2024-03-01' = [for (e, i) in environment
       secrets: [
         {
           name: 'database-url'
-          value: 'postgres://${postgresAdminLogin}:${uriComponent(postgresAdminPassword)}@${pg.properties.fullyQualifiedDomainName}:5432/${e.database}?sslmode=require'
+          value: 'postgres://${dbLogin}:${uriComponent(dbPassword)}@${pg.properties.fullyQualifiedDomainName}:5432/${e.database}?sslmode=require'
         }
       ]
       scheduleTriggerConfig: {
@@ -313,7 +324,7 @@ resource marketJobs 'Microsoft.App/jobs@2024-03-01' = [for (e, i) in environment
       secrets: [
         {
           name: 'database-url'
-          value: 'postgres://${postgresAdminLogin}:${uriComponent(postgresAdminPassword)}@${pg.properties.fullyQualifiedDomainName}:5432/${e.database}?sslmode=require'
+          value: 'postgres://${dbLogin}:${uriComponent(dbPassword)}@${pg.properties.fullyQualifiedDomainName}:5432/${e.database}?sslmode=require'
         }
       ]
       scheduleTriggerConfig: {

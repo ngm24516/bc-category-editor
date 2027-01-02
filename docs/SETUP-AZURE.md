@@ -213,3 +213,45 @@ loads on the new address until step 3's certificate is issued.
 
 A subdomain later (e.g. `atlas.bettercontainers.app`) is a `CNAME` to the app's Container Apps address plus a
 `TXT` record `asuid.atlas`, added the same way.
+
+## 13. Give the app its own database role (row-level security)
+
+On Azure Database for PostgreSQL Flexible Server the server admin (`bcadmin`) has `BYPASSRLS`: it skips every
+row-level security policy. The app's queries keep users apart on their own (`user_id = app_user_id()`, tested in
+CI as a role like that), but the database should enforce it too. This gives the app and its jobs a role without
+`BYPASSRLS`. Do staging first, check it, then production.
+
+1. **Open Azure Cloud Shell** (the `>_` button at the top of the portal) → **Bash**. Then:
+
+   ```bash
+   SERVER=$(az postgres flexible-server list -g rg-bceditor --query "[0].fullyQualifiedDomainName" -o tsv); echo $SERVER
+   curl -sO https://raw.githubusercontent.com/ngm24516/bc-category-editor/main/db/app-role.sql
+   APP_PW=$(openssl rand -base64 24 | tr -d '/+='); echo "Keep this somewhere safe: $APP_PW"
+   ```
+
+2. **Run the script on staging** (it asks for the `bcadmin` password):
+
+   ```bash
+   psql "host=$SERVER port=5432 dbname=bceditor_staging user=bcadmin sslmode=require" -v app_password="$APP_PW" -f app-role.sql
+   ```
+
+   The end shows every table owned by `bc_app`, `skips_row_level_security` = `f`, and `0` rows visible.
+
+3. **Point staging's app and jobs at it:**
+
+   ```bash
+   URL="postgres://bc_app:$APP_PW@$SERVER:5432/bceditor_staging?sslmode=require"
+   az containerapp secret set -n bceditor-staging -g rg-bceditor --secrets database-url="$URL" -o none
+   for j in bceditor-staging-import bceditor-staging-updates bceditor-staging-market; do
+     az containerapp job secret set -n $j -g rg-bceditor --secrets database-url="$URL" -o none; done
+   az containerapp revision restart -n bceditor-staging -g rg-bceditor \
+     --revision $(az containerapp show -n bceditor-staging -g rg-bceditor --query properties.latestRevisionName -o tsv)
+   ```
+
+4. **Check staging:** sign in, open a profile, save a change, open the Stockroom. If anything fails, put the old
+   value back (the same commands with `bcadmin` and its password in `URL`) and send the app's log.
+
+5. **Production:** steps 2–4 again with `bceditor_prod` and `bceditor-prod` (same `APP_PW`).
+
+6. **Record it for Bicep:** `appDbLogin = 'bc_app'` is in `infra/main.bicepparam`; from now on set
+   `$env:APP_DB_PASSWORD` (the same password) along with the other two before any `az deployment group create`.
