@@ -18,6 +18,19 @@ import { createSetsRouter } from "./sets.js";
 
 const WEB_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "web");
 
+// Requests to the Container Apps address (<app>.<env>.azurecontainerapps.io) when PUBLIC_URL is a custom domain go to
+// the same path on the custom domain, so old links and bookmarks keep working. Sign-in and the origin check below
+// only work on PUBLIC_URL's host, so nothing is served from the old one. Health probes are never redirected.
+export function canonicalHost(publicUrl) {
+  const target = new URL(publicUrl);
+  return (req, res, next) => {
+    const host = String(req.headers.host || "").toLowerCase().replace(/:\d+$/, "");
+    if (!host.endsWith(".azurecontainerapps.io") || host === target.hostname || target.hostname.endsWith(".azurecontainerapps.io")) return next();
+    if (req.path === "/healthz" || req.path === "/readyz") return next();
+    res.redirect(["GET", "HEAD"].includes(req.method) ? 301 : 308, target.origin + req.originalUrl);
+  };
+}
+
 export function createApp({ pool, config, fetchImpl }) {
   const app = express();
   app.disable("x-powered-by");
@@ -31,6 +44,7 @@ export function createApp({ pool, config, fetchImpl }) {
     next();
   });
   app.use(compression());
+  app.use(canonicalHost(config.publicUrl));
 
   // Health probes for Container Apps. /readyz also proves the database is reachable.
   app.get("/healthz", (_req, res) => res.json({ ok: true }));

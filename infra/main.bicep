@@ -24,6 +24,12 @@ param image string = 'ghcr.io/ngm24516/bc-category-editor:main'
 @description('Importer image (SteamCMD + Python) for the import and update-check jobs. The pipeline replaces it on every deploy.')
 param importerImage string = 'ghcr.io/ngm24516/bc-category-editor-importer:main'
 
+@description('Production\'s custom domain, e.g. bettercontainers.app. Empty: production uses its Container Apps address.')
+param prodDomain string = ''
+
+@description('Name of the managed certificate for prodDomain in the Container Apps environment (made when the domain was added in the portal; see docs/SETUP-AZURE.md section 12). Both this and prodDomain must be set, or this deploy removes the domain from the app.')
+param prodCertificateName string = ''
+
 @description('Postgres administrator login (also used by the app for now).')
 param postgresAdminLogin string = 'bcadmin'
 
@@ -132,6 +138,9 @@ resource apps 'Microsoft.App/containerApps@2024-03-01' = [for (e, i) in environm
         targetPort: 3000
         transport: 'auto'
         allowInsecure: false
+        customDomains: e.name == 'prod' && !empty(prodDomain) && !empty(prodCertificateName) ? [
+          { name: prodDomain, bindingType: 'SniEnabled', certificateId: '${env.id}/managedCertificates/${prodCertificateName}' }
+        ] : []
       }
       secrets: [
         {
@@ -154,7 +163,7 @@ resource apps 'Microsoft.App/containerApps@2024-03-01' = [for (e, i) in environm
             memory: '0.5Gi'
           }
           env: [
-            { name: 'PUBLIC_URL', value: 'https://${prefix}-${e.name}.${env.properties.defaultDomain}' }
+            { name: 'PUBLIC_URL', value: e.name == 'prod' && !empty(prodDomain) ? 'https://${prodDomain}' : 'https://${prefix}-${e.name}.${env.properties.defaultDomain}' }
             { name: 'DATABASE_URL', secretRef: 'database-url' }
             { name: 'DISCORD_CLIENT_ID', value: discordClientId }
             { name: 'DISCORD_CLIENT_SECRET', secretRef: 'discord-client-secret' }
@@ -331,7 +340,7 @@ resource marketJobs 'Microsoft.App/jobs@2024-03-01' = [for (e, i) in environment
 }]
 
 output stagingUrl string = 'https://${apps[0].properties.configuration.ingress.fqdn}'
-output prodUrl string = 'https://${apps[1].properties.configuration.ingress.fqdn}'
+output prodUrl string = empty(prodDomain) ? 'https://${apps[1].properties.configuration.ingress.fqdn}' : 'https://${prodDomain}'
 output stagingAppName string = apps[0].name
 output prodAppName string = apps[1].name
 output postgresServer string = pg.properties.fullyQualifiedDomainName

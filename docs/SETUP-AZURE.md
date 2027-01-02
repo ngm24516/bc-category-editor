@@ -180,3 +180,36 @@ records every listing of each marketplace an admin added.
    the choice is saved to your account.
 
 Each environment has its own database, so add the marketplace on staging and on production separately.
+
+## 12. Custom domain (production on bettercontainers.app)
+
+Staging stays on its Container Apps address. `.app` domains only work over HTTPS (browsers insist), so nothing
+loads on the new address until step 3's certificate is issued.
+
+1. **Add the domain in Azure:** portal → **bceditor-prod** → **Settings → Custom domains** → **Add custom domain**
+   → **Managed certificate** → Domain `bettercontainers.app` (the apex: the domain itself, no `www`).
+   The panel shows two records to create. Leave it open.
+2. **Create the records** where the domain's DNS is managed (the registrar, or Cloudflare if it's there):
+
+   | Type | Host / Name | Value |
+   |---|---|---|
+   | `A`   | `@` (the domain itself) | the IP address the panel shows (the environment's static IP) |
+   | `TXT` | `asuid` | the **domain verification ID** the panel shows |
+
+   On Cloudflare, set the `A` record to **DNS only** (grey cloud), or Azure can't issue the certificate.
+   Wait a few minutes, then **Validate** in the panel, then **Add**. The certificate takes about 5–20 minutes;
+   the domain then shows **Secured**.
+3. **Tell Discord:** Discord Developer Portal → your application → **OAuth2 → Redirects** → add
+   `https://bettercontainers.app/auth/discord/callback` and **Save**. Keep the old address too for now.
+4. **Point the app at it:** portal → **bceditor-prod** → **Application → Containers** → **Edit and deploy** →
+   container `app` → **Environment variables** → `PUBLIC_URL` = `https://bettercontainers.app` → **Save** →
+   **Create**. The old address then redirects to the new one (the app does that itself), so old links keep working.
+5. **Record it in Bicep** so a later `az deployment group create` keeps the domain: portal → **bceditor-prod**
+   → **Custom domains** shows the certificate's name (or: environment → **Certificates → Managed certificate**).
+   Put it in `infra/main.bicepparam` as `prodCertificateName` (`prodDomain` is already set). Until then, don't
+   run the Bicep deployment: with the domain set and no certificate name, it would drop the domain from the app.
+6. Check: `https://bettercontainers.app` opens the editor, **Log in with Discord** comes back signed in, and the
+   old address redirects.
+
+A subdomain later (e.g. `atlas.bettercontainers.app`) is a `CNAME` to the app's Container Apps address plus a
+`TXT` record `asuid.atlas`, added the same way.
