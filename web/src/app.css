@@ -831,6 +831,9 @@
   .tm-list li button { @apply px-2 py-0.5 text-xs; }
   .tm-leave { @apply flex flex-wrap items-center justify-between gap-3 p-4 text-sm; }
   .tm-field { @apply flex flex-col gap-1 text-xs font-semibold; }
+  /* Admin: giving a user a copy of a profile */
+  .give-field { @apply flex flex-col gap-1 text-xs font-semibold; }
+  .give-err { @apply m-0 text-sm; color: var(--warn); }
   .pk-modal .box { @apply flex max-h-[min(860px,calc(100vh-40px))] w-[min(860px,100%)] flex-col gap-3 p-0; }
   .pk-head { @apply flex flex-wrap items-center gap-3 border-b px-5 pt-4 pb-3; border-color: var(--line); }
   .pk-head h2 { @apply m-0 mr-auto text-lg; }

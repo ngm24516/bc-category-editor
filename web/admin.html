@@ -230,14 +230,15 @@ const LISTS = {
   users: {
     url: "/api/admin/users", search: "Search names or Discord ids",
     filters: [{ key: "role", label: "Role", options: [["", "Everyone"], ["admin", "Admins"], ["user", "Users"]] }],
-    head: ["User", "Role", "Joined", "Last sign-in", "Signed in on", "Imports asked for"], num: [4, 5], empty: "No users match.",
-    note: "Accounts only. Profiles, setups and Stockroom belong to each user and stay private to them.",
+    head: ["User", "Role", "Joined", "Last sign-in", "Signed in on", "Imports asked for", ""], num: [4, 5], empty: "No users match.",
+    note: "Accounts only. Profiles, setups and Stockroom belong to each user and stay private to them. You can give someone a copy of one of your own profiles.",
     row: u => `<tr><td><div class="who">${u.avatarUrl ? `<img src="${esc(u.avatarUrl)}" alt="" loading="lazy">` : `<span class="ava">${esc((u.displayName || "?")[0].toUpperCase())}</span>`}
         <span><b>${esc(u.displayName)}</b><span class="sub">@${esc(u.username)} · ${esc(u.discordId)}</span></span></div></td>
       <td>${u.role === "admin" ? '<span class="badge running">Admin</span>' : '<span class="badge queued">User</span>'}</td>
       <td>${esc(fmtDay(u.createdAt))}<span class="sub">${esc(ago(u.createdAt))}</span></td><td>${when(u.lastLoginAt)}</td>
       <td class="num">${u.sessions ? `${num(u.sessions)} device${u.sessions === 1 ? "" : "s"}` : '<span class="muted">Signed out</span>'}</td>
-      <td class="num">${num(u.imports)}</td></tr>`,
+      <td class="num">${num(u.imports)}</td>
+      <td class="acts"><button data-give="${esc(u.id)}" data-name="${esc(u.displayName)}">Give a profile…</button></td></tr>`,
   },
 };
 const tables = {};
@@ -461,7 +462,49 @@ async function refreshView() {
   timer = setTimeout(refreshView, 10000);
 }
 
+// ---- giving a user a copy of one of your own profiles (POST /api/admin/users/:id/profiles)
+async function openGive(userId, userName) {
+  let mine;
+  try { mine = await getJson("/api/sets"); } catch (e) { $("updated").textContent = e.message; return; }
+  let box = $("giveModal");
+  if (!box) { box = document.createElement("div"); box.className = "modal"; box.id = "giveModal"; document.body.appendChild(box); }
+  box.innerHTML = !mine.length
+    ? `<div class="box" role="dialog" aria-modal="true" aria-labelledby="giveTitle"><h2 id="giveTitle">Give ${esc(userName)} a profile</h2>
+        <p>You don't have a profile to copy yet. Make one in the <a href="/">editor</a> first.</p>
+        <div class="acts"><button type="button" data-close>Close</button></div></div>`
+    : `<form class="box" role="dialog" aria-modal="true" aria-labelledby="giveTitle" autocomplete="off">
+        <h2 id="giveTitle">Give ${esc(userName)} a profile</h2>
+        <p class="muted-note">Adds a copy of one of your profiles to their account: its categories, mods, blacklist, server, marketplace and
+          economy settings. Your player name and seller names stay yours. The copy is theirs to change; your profile doesn't change.</p>
+        <label class="give-field">Your profile
+          <select id="giveSet">${mine.map(p => `<option value="${esc(p.id)}" data-name="${esc(p.name)}">${esc(p.name)} · ${num(p.overrideCount)} items${p.server ? ` · ${esc(p.server.name)}` : ""}</option>`).join("")}</select></label>
+        <label class="give-field">Name in their account <input type="text" id="giveName" maxlength="80" required value="${esc(mine[0].name)}"></label>
+        <p class="give-err bad" id="giveErr" hidden></p>
+        <div class="acts"><button type="button" data-close>Cancel</button><button class="primary" id="giveGo">Give a copy</button></div>
+      </form>`;
+  box.classList.add("on");
+  for (const b of box.querySelectorAll("[data-close]")) b.onclick = () => box.classList.remove("on");
+  const form = box.querySelector("form");
+  if (!form) return;
+  const sel = box.querySelector("#giveSet"), nm = box.querySelector("#giveName");
+  sel.onchange = () => { nm.value = sel.selectedOptions[0].dataset.name; };
+  nm.focus();
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const go = box.querySelector("#giveGo"), err = box.querySelector("#giveErr");
+    go.disabled = true; err.hidden = true;
+    try {
+      const r = await getJson(`/api/admin/users/${encodeURIComponent(userId)}/profiles`, { method: "POST",
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ set: sel.value, name: nm.value }) });
+      box.classList.remove("on");
+      $("updated").textContent = `Gave ${r.user.displayName} a copy: “${r.profile.name}”`;
+    } catch (ex) { go.disabled = false; err.textContent = ex.message; err.hidden = false; }
+  };
+}
+
 document.querySelector(".adm-main").addEventListener("click", async ev => {
+  const give = ev.target.closest("[data-give]");
+  if (give) return openGive(give.dataset.give, give.dataset.name);
   const logBtn = ev.target.closest("[data-log]"), retryBtn = ev.target.closest("[data-retry]"), allBtn = ev.target.closest("[data-retryall]");
   if (allBtn) {
     allBtn.disabled = true;

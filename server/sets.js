@@ -27,7 +27,7 @@ const LIMITS = { overrides: 60_000, definitions: 5_000, key: 200, name: 80, blac
 const SAFE = /^[^\r\n\0[\]=]+$/;
 const SAFE_VALUE = /^[^\r\n\0]+$/;
 
-class BadRequest extends Error {}
+export class BadRequest extends Error {}
 
 function cleanMap(obj, label, max, valueRe) {
   if (obj === undefined) return [];
@@ -145,6 +145,26 @@ async function readSet(db, id) {
     // Profile settings: the marketplace chosen (null = the server's), other seller names, own economy settings.
     marketplaceId: s.marketplace_id, sellerNames: s.seller_names, economy: s.economy,
   };
+}
+
+// Copies one of fromUser's profiles into toUser's account (admins: POST /api/admin/users/:id/profiles). It reads as
+// the one user and writes as the other, so row-level security holds on both sides. The categories, custom
+// categories, mods, blacklist, server, marketplace and economy settings are copied; the player name and other
+// seller names are the giver's own and are not. Returns the new profile, or null when the source isn't fromUser's.
+// Throws BadRequest, or a 23505 error when toUser already has a profile with that name.
+export async function copyProfile(pool, fromUser, setId, toUser, name) {
+  const src = await withUser(pool, fromUser, db => readSet(db, setId));
+  if (!src) return null;
+  return withUser(pool, toUser, async db => {
+    const serverId = src.server && src.server.enabled ? src.server.id : null;
+    const { rows: [row] } = await db.query(
+      `INSERT INTO category_sets (user_id, name, blacklist, server_id, marketplace_id, economy)
+       VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+      [toUser, name || src.name, src.blacklist, serverId, src.marketplaceId, src.economy == null ? null : JSON.stringify(src.economy)]);
+    await writeContents(db, row.id, toUser, Object.entries(src.overrides), Object.entries(src.definitions));
+    await writeMods(db, row.id, toUser, src.mods);
+    return readSet(db, row.id);
+  });
 }
 
 export function createSetsRouter({ pool, requireUser }) {
