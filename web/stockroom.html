@@ -622,7 +622,7 @@ function renderTeamStart() {
     <h3>Stockroom teams</h3>
     <p>Share your stockroom with the people you play with. Make a team from <b>${esc(profile.name)}</b> and you're its owner: you get an invite link to send to your teammates.</p>
     <p>The team tracks safehouses. Whenever a member imports a Stockroom save, each safehouse in it updates the team's copy, so a base you share stays current whoever scanned it last, and it's counted once. Your own characters stay private.</p>
-    <form class="tm-create" id="tmCreate" autocomplete="off"><label>Team name <input id="tmName" maxlength="80" required value="${esc(profile.name)}"></label>
+    <form class="tm-create" id="tmCreate" autocomplete="off"><label>Team name <input type="text" id="tmName" maxlength="80" required value="${esc(profile.name)}"></label>
       <button class="primary">Create team</button></form>
     <p class="muted">Got an invite link from a teammate? Open it, and you'll be asked which profile to join with.</p>
   </div></section>`;
@@ -689,7 +689,7 @@ function renderTeam() {
           <p class="muted-note">Whoever opens it and signs in with Discord can join with one of their profiles${T.server ? ` on <b>${esc(T.server.name)}</b>` : ""}. Every Stockroom save they import on it then updates the team's safehouses.</p>
           <div class="tm-row"><select id="tmDays" aria-label="Link expires"><option value="1">Expires in 1 day</option><option value="7" selected>Expires in 7 days</option><option value="30">Expires in 30 days</option></select>
             <button class="primary" data-tm="invite">Create invite link</button></div>
-          ${newLink ? `<div class="tm-row tm-link"><input readonly id="tmLink" value="${esc(newLink)}" aria-label="Invite link"><button data-tm="copy">Copy</button></div>
+          ${newLink ? `<div class="tm-row tm-link"><input type="text" readonly id="tmLink" value="${esc(newLink)}" aria-label="Invite link"><button data-tm="copy">Copy</button></div>
             <p class="muted-note">Copy it now: for safety it's shown only this once. You can make another any time.</p>` : ""}
           ${teamInvites.length ? `<ul class="tm-list">${teamInvites.map(i => `<li><span>Link made ${esc(new Date(i.createdAt).toLocaleDateString())} · expires ${esc(new Date(i.expiresAt).toLocaleDateString())} · ${i.joined} joined</span>
             <button data-tm="revoke" data-id="${esc(i.id)}">Turn off</button></li>`).join("")}</ul>` : ""}
@@ -697,7 +697,7 @@ function renderTeam() {
         <div class="tm-box"><h3>Members <span class="n">${team.members.length}</span></h3>${memberList}</div>
         <div class="tm-box">
           <h3>Team</h3>
-          <form class="tm-row" id="tmRename" autocomplete="off"><input id="tmRenameIn" maxlength="80" required value="${esc(T.name)}" aria-label="Team name"><button>Rename</button></form>
+          <form class="tm-row" id="tmRename" autocomplete="off"><input type="text" id="tmRenameIn" maxlength="80" required value="${esc(T.name)}" aria-label="Team name"><button>Rename</button></form>
           <p class="muted-note">Ending the team removes its safehouses for everyone. Everyone keeps their own stockroom.</p>
           <div><button data-tm="end">End the team</button></div>
         </div>

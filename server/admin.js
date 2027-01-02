@@ -5,15 +5,20 @@
 //   GET  /api/admin/jobs              imports, a page at a time: ?view=queue|failed|history, status, q, page, limit
 //   GET  /api/admin/runs              importer runs, a page at a time: ?kind, page, limit
 //   GET  /api/admin/users             accounts, a page at a time: ?q, role, page, limit (no profile data: that's RLS)
+//   POST /api/admin/users/:id/profiles { set, name? } gives that user a copy of one of the admin's own profiles
 //   GET  /api/admin/jobs/:id/log      the worker's log for one import
 //   POST /api/admin/jobs/:id/retry    put a failed import back in the queue
 //   POST /api/admin/jobs/retry-failed put every mod whose latest import failed back in the queue
 //
-// Shared tables only (jobs, runs, catalog): no per-user data, so no withUser() here.
+// Shared tables only (jobs, runs, catalog): no per-user data, so no withUser() here. The one exception is giving a
+// user a profile: copyProfile (server/sets.js) reads the admin's own profile as the admin and writes the copy as the
+// user, through withUser() both times. Admins still never read another user's profiles.
 import express from "express";
 import { avatarUrl } from "./auth.js";
+import { BadRequest, copyProfile } from "./sets.js";
 
 const ID = /^\d{1,18}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // The next time the hourly update check runs: minute `minute` of the hour, UTC (matches infra/main.bicep).
 export function nextHourlyRun(now, minute) {
@@ -189,6 +194,27 @@ export function createAdminRouter({ pool, requireUser, config }) {
       pool.query(`SELECT count(*)::int AS n FROM users u ${w}`, args),
     ]);
     res.json(pageJson(rows.rows.map(userJson), total.rows[0].n, p));
+  }));
+
+  // Gives a user a copy of one of the admin's own profiles. The user is the one in the URL: an admin choosing whom
+  // to give it to. What's copied comes only from the admin's own profiles (copyProfile reads as the admin).
+  router.post("/users/:id/profiles", run(async (req, res) => {
+    const bad = (status, error, message) => res.status(status).json({ error, message });
+    if (!UUID.test(req.params.id)) return bad(404, "not_found", "No such user");
+    const { set, name } = req.body || {};
+    if (typeof set !== "string" || !UUID.test(set)) return bad(400, "bad_request", "set must be one of your profiles");
+    if (name !== undefined && (typeof name !== "string" || !name.trim() || name.trim().length > 80)) return bad(400, "bad_request", "name must be 1-80 characters");
+    const { rows: [user] } = await pool.query("SELECT id, username, display_name FROM users WHERE id = $1", [req.params.id]);
+    if (!user) return bad(404, "not_found", "No such user");
+    let copy;
+    try { copy = await copyProfile(pool, req.user.id, set, user.id, name === undefined ? undefined : name.trim()); } catch (err) {
+      if (err instanceof BadRequest) return bad(400, "bad_request", err.message);
+      if (err.code === "23505") return bad(409, "name_taken", `${user.display_name || user.username} already has a profile with that name. Pick another name.`);
+      throw err;
+    }
+    if (!copy) return bad(400, "bad_request", "set must be one of your profiles");
+    console.info(JSON.stringify({ event: "profile_given", adminId: req.user.id, fromSetId: set, toUserId: user.id, setId: copy.id, name: copy.name }));
+    res.status(201).json({ profile: { id: copy.id, name: copy.name }, user: { id: user.id, displayName: user.display_name || user.username } });
   }));
 
   router.get("/jobs/:id/log", run(async (req, res) => {
