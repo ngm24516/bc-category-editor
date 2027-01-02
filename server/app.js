@@ -61,6 +61,16 @@ export function createApp({ pool, config, fetchImpl }) {
     next();
   });
 
+  // Signed-in responses (who you are, your profiles, your Stockroom) must never be kept by a shared cache such as a
+  // CDN in front of the site, or one user's data would be served to the next. Everything under /api and /auth is
+  // private and not stored unless a route says otherwise: shared catalog and price data set their own public
+  // Cache-Control after this.
+  app.use(["/api", "/auth"], (_req, res, next) => {
+    res.setHeader("Cache-Control", "private, no-store");
+    res.vary("Cookie");
+    next();
+  });
+
   const auth = createAuth({ pool, config, fetchImpl });
   app.use(auth.loadUser);
   app.use("/auth", auth.router);
