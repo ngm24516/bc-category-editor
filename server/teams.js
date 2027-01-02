@@ -1,19 +1,24 @@
 // Stockroom teams (migration 021): a user makes a team from one of their profiles and owns it; others join with an
-// invite link, each with one of their own profiles. Each member imports their own Stockroom saves (PUT
-// /api/stockroom, unchanged) and every character stays separate; the team sees them all to add them up.
+// invite link, each with one of their own profiles. The team tracks safehouses: whenever a member imports a save on
+// their team profile (PUT /api/stockroom, which calls shareHouses), each safehouse in it updates the team's copy,
+// matched by the mod's key for it, unless the team already has a newer scan. So members who share a base all keep
+// it current, and it's counted once. Members' own characters stay private.
 // User data: every query goes through withUser() and row-level security decides what each user sees.
 //
 //   GET    /api/stockroom/teams                  your teams: [{ id, name, role, owner, server, setId, members, createdAt }]
 //   POST   /api/stockroom/teams                  { set, name? } makes a team from one of your profiles; you own it
-//   GET    /api/stockroom/teams/:id              { team, members: [{ id, name, role, joinedAt, you }],
-//                                                  characters: [{ id, memberId, label, sequence, houses, items, importedAt }] }
+//   GET    /api/stockroom/teams/:id              { team, members: [{ id, name, role, joinedAt, you, houses }],
+//                                                  houses: [{ id, title, owner, containers, items, scannedAt, updatedAt,
+//                                                             updatedBy, mine }] }
 //   PATCH  /api/stockroom/teams/:id              { name } (owner)
 //   DELETE /api/stockroom/teams/:id              ends the team (owner); everyone keeps their own characters
 //   GET    /api/stockroom/teams/:id/invites      the invite links still open (owner): [{ id, createdAt, expiresAt, joined }]
 //   POST   /api/stockroom/teams/:id/invites      { days? } a new link (owner): { invite, link }. Only its hash is kept,
 //                                                 so the link is shown this once.
 //   DELETE /api/stockroom/teams/:id/invites/:inv  turns a link off (owner)
-//   DELETE /api/stockroom/teams/:id/members/:m   the owner removes a member, or a member leaves
+//   DELETE /api/stockroom/teams/:id/members/:m   the owner removes a member, or a member leaves (the safehouses stay)
+//   DELETE /api/stockroom/teams/:id/houses/:h    forgets a safehouse (the owner, or whoever imported its scan); a
+//                                                 later import that has it adds it back
 //   POST   /api/stockroom/teams/invite           { token } what the link is for: { team, expiresAt, member }
 //   POST   /api/stockroom/teams/join             { token, set } joins with one of your profiles
 // Tokens travel in the body and in the link's #fragment, so they stay out of URLs the server or a proxy logs.
@@ -23,7 +28,7 @@ import { withUser } from "./db.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TOKEN = /^[A-Za-z0-9_-]{32}$/;
-export const TEAM_LIMITS = { members: 25, owned: 5, joined: 10, invites: 10, inviteDays: 7, maxInviteDays: 30 };
+export const TEAM_LIMITS = { members: 25, owned: 5, joined: 10, invites: 10, inviteDays: 7, maxInviteDays: 30, houses: 200 };
 
 class Invalid extends Error {
   constructor(message, status = 400, error = "invalid") { super(message); this.status = status; this.error = error; }
@@ -50,6 +55,48 @@ async function freeProfile(db, id) {
 
 async function joinedCount(db) {
   return (await db.query("SELECT count(*)::int AS n FROM stockroom_team_access WHERE user_id = app_user_id()")).rows[0].n;
+}
+
+// The team's safehouses from a member's characters (as cleaned by cleanCharacter, or as stored): each updates the
+// team's copy unless the team has a newer scan. Safehouses from saves imported before teams have no item counts of
+// their own; a character with just one can still be used (its totals are that safehouse's), with an unknown time.
+// Returns { updated, older, full }.
+export async function shareHouses(db, userId, teamId, characters) {
+  const out = { updated: 0, older: 0, full: 0 };
+  let count = (await db.query("SELECT count(*)::int AS n FROM stockroom_team_houses WHERE team_id = $1", [teamId])).rows[0].n;
+  for (const c of characters) {
+    const [server, world] = String(c.identity).split("|");
+    const houses = (c.houses || []).map(h => (h.key ? h
+      : (c.houses.length === 1 && /^plot:[^|]{1,200}$/.test(h.name || "")) ? { key: h.name, name: "Safehouse", containers: h.containers, time: 0, items: c.items } : null))
+      .filter(Boolean);
+    for (const h of houses) {
+      const key = `${server}|${world}|${h.key}`;
+      const exists = (await db.query("SELECT 1 FROM stockroom_team_houses WHERE team_id = $1 AND house_key = $2", [teamId, key])).rowCount;
+      if (!exists && count >= TEAM_LIMITS.houses) { out.full++; continue; }
+      const { rowCount } = await db.query(
+        `INSERT INTO stockroom_team_houses (team_id, house_key, title, containers, items, scanned_at, updated_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT (team_id, house_key) DO UPDATE SET title = EXCLUDED.title, containers = EXCLUDED.containers,
+           items = EXCLUDED.items, scanned_at = EXCLUDED.scanned_at, updated_by = EXCLUDED.updated_by, updated_at = now()
+         WHERE EXCLUDED.scanned_at >= stockroom_team_houses.scanned_at`,
+        [teamId, key, (h.name || "Safehouse").slice(0, 120), h.containers || 0, JSON.stringify(h.items || {}), h.time || 0, userId]);
+      if (rowCount) { out.updated++; if (!exists) count++; } else out.older++;
+    }
+  }
+  return out;
+}
+// The team a profile of this user is in, or null.
+export async function teamOfSet(db, setId) {
+  if (!setId) return null;
+  const { rows: [r] } = await db.query(
+    `SELECT a.team_id, t.name FROM stockroom_team_access a JOIN stockroom_teams t ON t.id = a.team_id
+      WHERE a.set_id = $1 AND a.user_id = app_user_id()`, [setId]);
+  return r ? { id: r.team_id, name: r.name } : null;
+}
+// Adds the safehouses of this user's characters on a profile (when they make or join a team).
+async function shareProfile(db, userId, teamId, setId) {
+  const { rows } = await db.query("SELECT identity, houses, items FROM stockroom_characters WHERE set_id = $1 AND user_id = app_user_id()", [setId]);
+  return shareHouses(db, userId, teamId, rows);
 }
 
 const userName = "COALESCE(NULLIF(u.display_name, ''), u.username)";
@@ -120,6 +167,7 @@ export function createTeamsRouter({ pool, requireUser, config }) {
         "INSERT INTO stockroom_teams (owner_id, name, server_id) VALUES ($1, $2, $3) RETURNING id",
         [req.user.id, name ?? p.name.slice(0, 80), p.serverId]);
       await addMember(db, req.user.id, { team_id: t.id, owner_id: req.user.id }, p.id, "owner");
+      await shareProfile(db, req.user.id, t.id, p.id);
       return readTeam(db, t.id);
     });
     res.status(201).json({ team: teamJson(team) });
@@ -145,6 +193,7 @@ export function createTeamsRouter({ pool, requireUser, config }) {
       const { rows: [{ n }] } = await db.query("SELECT count(*)::int AS n FROM stockroom_team_members WHERE team_id = $1", [i.team_id]);
       if (n >= TEAM_LIMITS.members) throw new Invalid(`A team can have up to ${TEAM_LIMITS.members} members`);
       await addMember(db, req.user.id, i, p.id, "member", i.invite_id);
+      await shareProfile(db, req.user.id, i.team_id, p.id);
       return readTeam(db, i.team_id);
     });
     res.status(201).json({ team: teamJson(team) });
@@ -156,21 +205,41 @@ export function createTeamsRouter({ pool, requireUser, config }) {
       await myTeam(db, id);
       const team = await readTeam(db, id);
       const members = (await db.query(
-        `SELECT m.id, m.role, m.joined_at, m.user_id = app_user_id() AS you, ${userName} AS name
+        `SELECT m.id, m.role, m.joined_at, m.user_id = app_user_id() AS you, ${userName} AS name,
+                (SELECT count(*) FROM stockroom_team_houses h WHERE h.team_id = m.team_id AND h.updated_by = m.user_id)::int AS houses
            FROM stockroom_team_members m JOIN users u ON u.id = m.user_id
           WHERE m.team_id = $1 ORDER BY m.role = 'owner' DESC, m.joined_at`, [id])).rows;
-      const characters = (await db.query(
-        `SELECT c.id, c.label, c.sequence, c.houses, c.items, c.imported_at, m.id AS member_id
-           FROM stockroom_characters c JOIN stockroom_team_members m ON m.set_id = c.set_id AND m.user_id = c.user_id
-          WHERE m.team_id = $1 ORDER BY c.imported_at DESC`, [id])).rows;
-      return { team, members, characters };
+      const houses = (await db.query(
+        `SELECT h.id, h.house_key, h.title, h.containers, h.items, h.scanned_at, h.updated_at,
+                h.updated_by = app_user_id() AS mine, ${userName} AS updated_by_name
+           FROM stockroom_team_houses h LEFT JOIN users u ON u.id = h.updated_by
+          WHERE h.team_id = $1 ORDER BY h.title, h.house_key`, [id])).rows;
+      return { team, members, houses };
     });
     res.json({
       team: teamJson(out.team),
-      members: out.members.map(m => ({ id: m.id, name: m.name, role: m.role, joinedAt: m.joined_at, you: m.you })),
-      characters: out.characters.map(c => ({ id: c.id, memberId: c.member_id, label: c.label, sequence: Number(c.sequence),
-        houses: c.houses, items: c.items, importedAt: c.imported_at })),
+      members: out.members.map(m => ({ id: m.id, name: m.name, role: m.role, joinedAt: m.joined_at, you: m.you, houses: m.houses })),
+      houses: out.houses.map(h => ({
+        id: h.id, title: h.title, containers: h.containers, items: h.items, scannedAt: h.scanned_at || null,
+        // "plot:<owner>:<x>:<y>:<w>:<h>": whose safehouse it is in the game, and where
+        owner: (h.house_key.split("|")[2] || "").split(":")[1] || null,
+        at: (h.house_key.split("|")[2] || "").split(":").slice(2, 4).join(", ") || null,
+        updatedAt: h.updated_at, updatedBy: h.updated_by_name ?? null, mine: h.mine === true,
+      })),
     });
+  }));
+
+  router.delete("/:id/houses/:h", run(async (req, res) => {
+    const id = teamId(req);
+    if (!UUID.test(req.params.h)) throw notFound("safehouse");
+    await withUser(pool, req.user.id, async db => {
+      const t = await myTeam(db, id);
+      const { rows: [h] } = await db.query("SELECT updated_by = app_user_id() AS mine FROM stockroom_team_houses WHERE id = $1 AND team_id = $2", [req.params.h, id]);
+      if (!h) throw notFound("safehouse");
+      if (!h.mine && !t.owner) throw new Invalid("Only the team's owner, or whoever imported this scan, can remove it", 403, "forbidden");
+      await db.query("DELETE FROM stockroom_team_houses WHERE id = $1", [req.params.h]);
+    });
+    res.status(204).end();
   }));
 
   router.patch("/:id", run(async (req, res) => {

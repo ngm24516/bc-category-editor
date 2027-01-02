@@ -299,7 +299,7 @@ function render() {
   if (!c) { $("page").innerHTML = (team ? tabs : "") + empty(); return; }
   const meta = `<section class="sr-meta">
       <div><b>${esc(c.label)}</b><span class="muted-note"> · ${profile ? esc(profile.name) + " · " : ""}save #${esc(c.sequence)} · imported ${esc(new Date(c.importedAt).toLocaleString())}${c.imports ? ` · ${c.imports} import${c.imports === 1 ? "" : "s"} kept` : ""}</span></div>
-      <div class="muted-note">${(c.houses || []).map(h => `${esc(h.name)} (${h.containers} containers)`).join(" · ") || "No safehouse snapshot in this save"}</div>
+      <div class="muted-note">${(c.houses || []).map(h => `${esc(/^plot:/.test(h.name) ? `${h.name.split(":")[1]}'s safehouse` : h.name)} (${h.containers} containers)`).join(" · ") || "No safehouse snapshot in this save"}</div>
     </section>`;
   if (tab === "targets") { $("page").innerHTML = meta + tabs + renderTargets(c); return; }
   if (tab === "changes") { $("page").innerHTML = meta + tabs + renderChanges(c); return; }
@@ -374,7 +374,7 @@ function nowCell(p) {
 // The item hover card: ATM, server store, Black Market and marketplace prices for one item.
 function cardFacts(ft, scope) {
   const c = chars.find(x => x.id === cur), it = LOOK.items[ft];
-  const n = scope === "team" && team ? team.characters.reduce((a, x) => a + (x.items[ft] || 0), 0) : c ? c.items[ft] : null;
+  const n = scope === "team" && team ? team.houses.reduce((a, x) => a + (x.items[ft] || 0), 0) : c ? c.items[ft] : null;
   const f = { name: it ? it.name : ft, ft, qty: n };
   const u = atmUnit(ft);
   if (u != null) f.atm = { each: Math.floor(u + 1e-9), total: n ? Math.floor(u * n + 1e-9) : null, pct: atmPct(), condition: LOOK.cond.has(ft) };
@@ -418,15 +418,24 @@ async function importFiles(files) {
     identity: String(v.identity || stockLabel(v)).slice(0, 300),
     label: stockLabel(v).slice(0, 200),
     sequence: Number.isSafeInteger(+v.sequence) ? +v.sequence : 0,
-    houses: Object.entries(v.houses || {}).filter(([, h]) => h && h.snapshot && h.snapshot.containers)
-      .map(([name, h]) => ({ name: String(name).slice(0, 120), containers: Object.keys(h.snapshot.containers).length })),
+    // Each safehouse under the mod's key for it ("plot:<owner>:<x>:<y>:<w>:<h>"), with its own counts, so a team can
+    // match the same base scanned by different members (the newest scan, by in-game time, wins).
+    houses: Object.entries(v.houses || {}).filter(([, h]) => h && h.snapshot && h.snapshot.containers).slice(0, 50)
+      .map(([key, h]) => ({
+        ...(/^plot:[^|]{1,200}$/.test(key) ? { key } : {}),
+        name: String(h.snapshot.title || "Safehouse").slice(0, 120) || "Safehouse",
+        containers: Object.keys(h.snapshot.containers).length,
+        time: typeof h.snapshot.time === "number" && isFinite(h.snapshot.time) && h.snapshot.time >= 0 ? h.snapshot.time : 0,
+        items: Object.fromEntries([...stockItems(v, new Set([key]))].filter(([ft, n]) => FT.test(ft) && ft.length <= 200 && n >= 1).map(([ft, n]) => [ft, Math.min(1e9, Math.round(n))])),
+      })),
     items: Object.fromEntries([...stockItems(v)].filter(([ft, n]) => FT.test(ft) && ft.length <= 200 && n >= 1).map(([ft, n]) => [ft, Math.min(1e9, Math.round(n))])),
   }));
   try {
-    const saved = (await api("PUT", "/api/stockroom", { set: profile ? profile.id : undefined, characters })).characters;
+    const r = await api("PUT", "/api/stockroom", { set: profile ? profile.id : undefined, characters }), saved = r.characters;
     cur = saved[0].id;
-    const noSnap = characters.filter(x => !x.houses.length).length;
-    toast(`Imported ${saved.map(x => x.label).join(", ")}${noSnap ? ". No safehouse snapshot yet: open Stockroom in your safehouse, let it scan, then import again." : "."}`);
+    const noSnap = characters.filter(x => !x.houses.length).length, t = r.team;
+    const teamMsg = !t ? "" : ` ${t.name}: ${t.updated} safehouse${t.updated === 1 ? "" : "s"} updated${t.older ? `, ${t.older} kept as is (the team has a newer scan)` : ""}${t.full ? `, ${t.full} not added (the team is full)` : ""}.`;
+    toast(`Imported ${saved.map(x => x.label).join(", ")}${noSnap ? ". No safehouse snapshot yet: open Stockroom in your safehouse, let it scan, then import again." : "."}${teamMsg}`);
   } catch (e) { return toast(e.message); }
   cmp = { from: null, to: null };
   await loadChars(); await loadTeam(); render();
@@ -587,7 +596,7 @@ async function loadTeam() {
   if (team.team.role === "owner") {
     try { teamInvites = (await api("GET", `/api/stockroom/teams/${encodeURIComponent(t.id)}/invites`)).invites; } catch { teamInvites = []; }
   }
-  await loadLookup(team.characters.flatMap(c => Object.keys(c.items)));
+  await loadLookup(team.houses.flatMap(h => Object.keys(h.items)));
 }
 const ago = t => {
   const s = (Date.now() - new Date(t).getTime()) / 1000;
@@ -595,13 +604,13 @@ const ago = t => {
 };
 const stale = t => Date.now() - new Date(t).getTime() > STALE_DAYS * 86400e3;
 const valueOf = items => Object.entries(items).reduce((a, [ft, n]) => { const u = unitValue(ft); return u != null ? a + u * n : a; }, 0);
-// The team's items summed over every character: ft -> { n, by: Map(memberId -> n) }.
+// The team's items summed over its safehouses: ft -> { n, by: Map(houseId -> n) }.
 function teamItems() {
   const sum = new Map();
-  for (const c of team.characters) {
-    for (const [ft, n] of Object.entries(c.items)) {
+  for (const h of team.houses) {
+    for (const [ft, n] of Object.entries(h.items)) {
       let x = sum.get(ft); if (!x) sum.set(ft, x = { n: 0, by: new Map() });
-      x.n += n; x.by.set(c.memberId, (x.by.get(c.memberId) || 0) + n);
+      x.n += n; x.by.set(h.id, (x.by.get(h.id) || 0) + n);
     }
   }
   return sum;
@@ -612,39 +621,47 @@ function renderTeamStart() {
   return `<section class="panel"><div class="sr-empty">
     <h3>Stockroom teams</h3>
     <p>Share your stockroom with the people you play with. Make a team from <b>${esc(profile.name)}</b> and you're its owner: you get an invite link to send to your teammates.</p>
-    <p>Everyone imports their own Stockroom save, so each safehouse is kept and updated on its own, and this tab adds the whole team up.</p>
+    <p>The team tracks safehouses. Whenever a member imports a Stockroom save, each safehouse in it updates the team's copy, so a base you share stays current whoever scanned it last, and it's counted once. Your own characters stay private.</p>
     <form class="tm-create" id="tmCreate" autocomplete="off"><label>Team name <input id="tmName" maxlength="80" required value="${esc(profile.name)}"></label>
       <button class="primary">Create team</button></form>
     <p class="muted">Got an invite link from a teammate? Open it, and you'll be asked which profile to join with.</p>
   </div></section>`;
 }
 
+// A safehouse's name: its title in the game, with whose it is when titles repeat (most are just "Safehouse").
+function houseLabels() {
+  const n = new Map();
+  for (const h of team.houses) n.set(h.title, (n.get(h.title) || 0) + 1);
+  return new Map(team.houses.map(h => [h.id, n.get(h.title) > 1 && h.owner ? `${h.title} · ${h.owner}'s${team.houses.filter(x => x.title === h.title && x.owner === h.owner).length > 1 ? ` at ${h.at}` : ""}` : h.title]));
+}
+
 function renderTeam() {
   if (!team) return renderTeamStart();
   const T = team.team, owner = T.role === "owner", m = markets.find(x => x.id === mkt());
-  const sum = teamItems(), name = new Map(team.members.map(x => [x.id, x.name]));
+  const sum = teamItems(), label = houseLabels();
   const totalQty = [...sum.values()].reduce((a, x) => a + x.n, 0);
   const totalVal = PRICES ? [...sum.entries()].reduce((a, [ft, x]) => { const u = unitValue(ft); return u != null ? a + u * x.n : a; }, 0) : 0;
-  const houses = team.characters.reduce((a, c) => a + (c.houses || []).length, 0);
   const card = (k, v, sub = "") => `<div class="card"><div class="k">${k}</div><div class="v">${v}</div>${sub ? `<div class="muted-note">${sub}</div>` : ""}</div>`;
+  const me = team.members.find(x => x.you);
 
-  // Members and their characters, each on its own row with its own totals.
-  const memberRows = team.members.map(mem => {
-    const cs = team.characters.filter(c => c.memberId === mem.id);
-    const head = `<tr class="tm-mem"><td colspan="6"><b>${esc(mem.name)}</b>${mem.role === "owner" ? ' <span class="tag">Owner</span>' : ""}${mem.you ? ' <span class="tag">You</span>' : ""}
-      <span class="muted-note"> · joined ${esc(new Date(mem.joinedAt).toLocaleDateString())}</span></td></tr>`;
-    if (!cs.length) return head + `<tr><td></td><td colspan="5" class="muted">${mem.you ? "You haven't imported a Stockroom save on this profile yet. Use <b>Import Stockroom save…</b> at the top right." : "Hasn't imported a Stockroom save yet."}</td></tr>`;
-    return head + cs.map(c => {
-      const n = Object.values(c.items).reduce((a, x) => a + x, 0), v = PRICES ? valueOf(c.items) : null;
-      const share = totalVal && v != null ? v / totalVal * 100 : totalQty ? n / totalQty * 100 : 0;
-      return `<tr><td></td><td><span class="nm1">${esc(c.label)}</span><span class="sub">${(c.houses || []).map(x => esc(x.name)).join(" · ") || "No safehouse snapshot yet"}</span></td>
-        <td class="num">${Object.keys(c.items).length.toLocaleString()}</td><td class="num">${n.toLocaleString()}</td>
+  // Each safehouse once, with its own totals and whose scan it is.
+  const houseRows = team.houses.map(h => {
+    const n = Object.values(h.items).reduce((a, x) => a + x, 0), v = PRICES ? valueOf(h.items) : null;
+    const share = totalVal && v != null ? v / totalVal * 100 : totalQty ? n / totalQty * 100 : 0;
+    return { h, n, v, share };
+  }).sort((a, b) => (b.v ?? b.n) - (a.v ?? a.n));
+  const houseTable = !houseRows.length
+    ? `<div class="empty muted">No safehouses yet. They show up when members import Stockroom saves on their team profile.</div>`
+    : `<div class="sr-table"><table class="grid tm-houses"><thead><tr><th>Safehouse</th><th class="num">Types</th><th class="num">Items</th><th class="num">Value</th><th>Last scan</th><th></th></tr></thead><tbody>
+      ${houseRows.map(({ h, n, v, share }) => `<tr>
+        <td><span class="nm1">${esc(label.get(h.id))}</span><span class="sub">${h.owner ? `${esc(h.owner)}'s safehouse` : "Safehouse"}${h.at ? ` at ${esc(h.at)}` : ""} · ${h.containers.toLocaleString()} containers</span></td>
+        <td class="num">${Object.keys(h.items).length.toLocaleString()}</td><td class="num">${n.toLocaleString()}</td>
         <td class="num">${v != null ? money(Math.round(v)) : '<span class="muted">–</span>'}<span class="mini tm-share" title="${Math.round(share)}% of the team's ${totalVal ? "value" : "items"}"><i style="width:${share.toFixed(0)}%"></i></span></td>
-        <td class="num${stale(c.importedAt) ? " tm-stale" : ""}" title="${esc(new Date(c.importedAt).toLocaleString())}">${esc(ago(c.importedAt))}</td></tr>`;
-    }).join("");
-  }).join("");
+        <td class="${stale(h.updatedAt) ? "tm-stale" : ""}" title="Imported ${esc(new Date(h.updatedAt).toLocaleString())}">${esc(ago(h.updatedAt))}<span class="sub">by ${esc(h.updatedBy || "a former member")}${h.scannedAt == null ? " · an older save" : ""}</span></td>
+        <td class="acts">${owner || h.mine ? `<button data-tm="forgethouse" data-id="${esc(h.id)}" data-name="${esc(label.get(h.id))}" title="Remove it from the team. An import that has it adds it back.">Remove</button>` : ""}</td></tr>`).join("")}
+      </tbody></table></div>`;
 
-  // The team's inventory: every item summed, with who has it.
+  // The team's inventory: every item summed over the safehouses, with where it is.
   const rows = [...sum.entries()].map(([ft, x]) => {
     const it = LOOK.items[ft], u = unitValue(ft);
     return { ft, n: x.n, by: [...x.by.entries()].sort((a, b) => b[1] - a[1]), name: it ? it.name : ft, value: u != null ? u * x.n : null, holders: x.by.size };
@@ -656,17 +673,20 @@ function renderTeam() {
     if (va == null || vb == null) return va == null ? (vb == null ? a.name.localeCompare(b.name) : 1) : -1;
     return (typeof va === "string" ? va.localeCompare(vb) : va - vb) * tsort.dir;
   });
-  const th = (k, label, cls = "") => `<th class="${cls}"><button class="sorter${tsort.key === k ? " on" : ""}" data-tsort="${k}" data-dir="${tsort.key === k ? (tsort.dir < 0 ? "desc" : "asc") : ""}">${label}</button></th>`;
-  const who = r => r.by.slice(0, 3).map(([id, n]) => `${esc(name.get(id) || "?")} <b>${n.toLocaleString()}</b>`).join(" · ") + (r.by.length > 3 ? ` · +${r.by.length - 3} more` : "");
+  const th = (k, text, cls = "") => `<th class="${cls}"><button class="sorter${tsort.key === k ? " on" : ""}" data-tsort="${k}" data-dir="${tsort.key === k ? (tsort.dir < 0 ? "desc" : "asc") : ""}">${text}</button></th>`;
+  const where = r => r.by.slice(0, 3).map(([id, n]) => `${esc(label.get(id) || "?")} <b>${n.toLocaleString()}</b>`).join(" · ") + (r.by.length > 3 ? ` · +${r.by.length - 3} more` : "");
   const LIMIT = 2000;
 
+  const memberList = `<ul class="tm-list">${team.members.map(x => `<li><span><b>${esc(x.name)}</b>${x.role === "owner" ? " · owner" : ""}${x.you ? " · you" : ""}
+      <span class="muted"> · ${x.houses ? `latest scan of ${x.houses} safehouse${x.houses === 1 ? "" : "s"}` : "no scans shown"}</span></span>
+      ${owner && x.role !== "owner" ? `<button data-tm="remove" data-id="${esc(x.id)}" data-name="${esc(x.name)}">Remove</button>` : ""}</li>`).join("")}</ul>`;
   const manage = owner ? `
     <section class="panel">
       <h2>Invite and manage</h2>
       <div class="tm-manage">
         <div class="tm-box">
           <h3>Invite link</h3>
-          <p class="muted-note">Whoever opens it and signs in with Discord can join with one of their profiles${T.server ? ` on <b>${esc(T.server.name)}</b>` : ""}. They'll see the team's stockroom; only you can invite or remove people.</p>
+          <p class="muted-note">Whoever opens it and signs in with Discord can join with one of their profiles${T.server ? ` on <b>${esc(T.server.name)}</b>` : ""}. Every Stockroom save they import on it then updates the team's safehouses.</p>
           <div class="tm-row"><select id="tmDays" aria-label="Link expires"><option value="1">Expires in 1 day</option><option value="7" selected>Expires in 7 days</option><option value="30">Expires in 30 days</option></select>
             <button class="primary" data-tm="invite">Create invite link</button></div>
           ${newLink ? `<div class="tm-row tm-link"><input readonly id="tmLink" value="${esc(newLink)}" aria-label="Invite link"><button data-tm="copy">Copy</button></div>
@@ -674,45 +694,45 @@ function renderTeam() {
           ${teamInvites.length ? `<ul class="tm-list">${teamInvites.map(i => `<li><span>Link made ${esc(new Date(i.createdAt).toLocaleDateString())} · expires ${esc(new Date(i.expiresAt).toLocaleDateString())} · ${i.joined} joined</span>
             <button data-tm="revoke" data-id="${esc(i.id)}">Turn off</button></li>`).join("")}</ul>` : ""}
         </div>
-        <div class="tm-box">
-          <h3>Members <span class="n">${team.members.length}</span></h3>
-          <ul class="tm-list">${team.members.map(x => `<li><span><b>${esc(x.name)}</b>${x.role === "owner" ? " · owner" : ""}</span>${x.role === "owner" ? "" : `<button data-tm="remove" data-id="${esc(x.id)}" data-name="${esc(x.name)}">Remove</button>`}</li>`).join("")}</ul>
-        </div>
+        <div class="tm-box"><h3>Members <span class="n">${team.members.length}</span></h3>${memberList}</div>
         <div class="tm-box">
           <h3>Team</h3>
           <form class="tm-row" id="tmRename" autocomplete="off"><input id="tmRenameIn" maxlength="80" required value="${esc(T.name)}" aria-label="Team name"><button>Rename</button></form>
-          <p class="muted-note">Ending the team stops the sharing. Everyone keeps their own stockroom.</p>
+          <p class="muted-note">Ending the team removes its safehouses for everyone. Everyone keeps their own stockroom.</p>
           <div><button data-tm="end">End the team</button></div>
         </div>
       </div>
     </section>` : `
-    <section class="panel tm-leave"><div><b>${esc(T.owner.name)}</b> runs this team. Only item counts are shared, and nobody else can change your stockroom.</div>
-      <button data-tm="leave">Leave the team</button></section>`;
+    <section class="panel">
+      <h2>Members <span class="n">${team.members.length}</span></h2>
+      <div class="tm-manage tm-member"><div class="tm-box">${memberList}</div>
+        <div class="tm-box"><p class="muted-note"><b>${esc(T.owner.name)}</b> runs this team. The safehouses in the saves you import on <b>${esc(profile.name)}</b> update the team's; your own characters stay private. If you leave, the scans you added stay with the team.</p>
+          <div><button data-tm="leave">Leave the team</button></div></div></div>
+    </section>`;
 
   return `
     <section class="sr-meta"><div><b>${esc(T.name)}</b><span class="muted-note"> · ${owner ? "your team" : `${esc(T.owner.name)}'s team`}${T.server ? ` · ${esc(T.server.name)}` : ""} · you share ${esc(profile.name)}</span></div>
-      <div class="muted-note">Each member imports their own save; every character is updated on its own.</div></section>
+      <div class="muted-note">Any member's import updates a safehouse; the newest scan wins.${me && !me.houses && !chars.length ? " Import your Stockroom save to add yours." : ""}</div></section>
     <section class="cards" aria-label="Team totals">
+      ${card("Safehouses", team.houses.length.toLocaleString(), `${team.houses.reduce((a, h) => a + h.containers, 0).toLocaleString()} containers`)}
       ${card("Members", team.members.length.toLocaleString())}
-      ${card("Characters", team.characters.length.toLocaleString(), `${houses.toLocaleString()} safehouse${houses === 1 ? "" : "s"}`)}
       ${card("Item types", sum.size.toLocaleString())}
       ${card("Items", totalQty.toLocaleString())}
       ${card("Market value", PRICES ? money(Math.round(totalVal)) : "–", PRICES && m ? `at average daily lows on ${esc(m.name)}` : "")}
     </section>
     <section class="panel">
-      <h2>Members and characters <span class="n">${team.characters.length}</span></h2>
-      <div class="sr-table"><table class="grid tm-chars"><thead><tr><th></th><th>Character</th><th class="num">Types</th><th class="num">Items</th><th class="num">Value</th><th class="num">Imported</th></tr></thead>
-      <tbody>${memberRows}</tbody></table></div>
-      ${team.characters.some(c => stale(c.importedAt)) ? `<p class="muted-note sr-note">Imports older than ${STALE_DAYS} days are marked: those totals may be out of date.</p>` : ""}
+      <h2>Safehouses <span class="n">${team.houses.length}</span></h2>
+      ${houseTable}
+      ${team.houses.some(h => stale(h.updatedAt)) ? `<p class="muted-note sr-note">Scans imported more than ${STALE_DAYS} days ago are marked: those counts may be out of date.</p>` : ""}
     </section>
     ${manage}
     <section class="panel">
       <h2>Team inventory <span class="n">${shown.length.toLocaleString()}</span><span class="spacer"></span>
         <input type="search" id="tq" placeholder="Search the team's stockroom" value="${esc(tq)}" aria-label="Search the team's stockroom"></h2>
       ${!rows.length ? '<div class="empty muted">Nothing here yet. The team\'s items show up once members import their Stockroom saves.</div>' : `
-      <div class="sr-table"><table class="grid"><thead><tr><th></th>${th("name", "Item")}${th("n", "Qty", "num")}${th("holders", "Who has it")}${th("value", "Value", "num")}</tr></thead><tbody>
+      <div class="sr-table"><table class="grid"><thead><tr><th></th>${th("name", "Item")}${th("n", "Qty", "num")}${th("holders", "Where")}${th("value", "Value", "num")}</tr></thead><tbody>
       ${shown.slice(0, LIMIT).map(r => `<tr><td>${icon(r.ft)}</td><td class="sr-item" data-ft="${esc(r.ft)}" data-scope="team"><span class="nm1">${esc(r.name)}</span><span class="sub mono">${esc(r.ft)}</span></td>
-        <td class="num">${r.n.toLocaleString()}</td><td class="tm-who">${who(r)}</td>
+        <td class="num">${r.n.toLocaleString()}</td><td class="tm-who">${where(r)}</td>
         <td class="num">${r.value != null ? `<b>${money(Math.round(r.value))}</b>` : '<span class="muted">–</span>'}</td></tr>`).join("")}
       </tbody></table></div>
       ${shown.length > LIMIT ? `<p class="empty muted">Showing ${LIMIT.toLocaleString()} of ${shown.length.toLocaleString()} item types. Search to narrow it down.</p>` : ""}
@@ -728,6 +748,7 @@ async function teamAction(b) {
       case "invite": newLink = (await api("POST", `${base}/invites`, { days: Number($("tmDays").value) })).link; break;
       case "copy": try { await navigator.clipboard.writeText(newLink); toast("Invite link copied"); } catch { $("tmLink").select(); } return;
       case "revoke": await api("DELETE", `${base}/invites/${encodeURIComponent(b.dataset.id)}`); toast("That link doesn't work any more"); break;
+      case "forgethouse": if (!sure(`Remove ${b.dataset.name}?`)) return; await api("DELETE", `${base}/houses/${encodeURIComponent(b.dataset.id)}`); toast(`Removed ${b.dataset.name} from the team`); break;
       case "remove": if (!sure(`Remove ${b.dataset.name}?`)) return; await api("DELETE", `${base}/members/${encodeURIComponent(b.dataset.id)}`); toast(`Removed ${b.dataset.name}`); break;
       case "leave": {
         if (!sure("Leave this team?")) return;
@@ -764,7 +785,7 @@ async function openJoin(token) {
   box.innerHTML = `<form class="box" role="dialog" aria-modal="true" aria-labelledby="joinTitle" autocomplete="off">
     <h2 id="joinTitle">Join ${esc(T.name)}</h2>
     <p><b>${esc(T.owner.name)}</b> invited you to their Stockroom team${T.server ? ` on <b>${esc(T.server.name)}</b>` : ""}. It has ${T.members} member${T.members === 1 ? "" : "s"}.</p>
-    <p class="muted-note">The team sees the item counts of your characters on the profile you join with, and the total of everyone's. Nobody else can change your stockroom, and you can leave any time.</p>
+    <p class="muted-note">The safehouses in the Stockroom saves you import on the profile you join with will update the team's (item counts only), so the team can keep shared bases current together. Your own characters stay private, and you can leave any time.</p>
     <label class="tm-field">Join with
       <select id="joinSet">${fits.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("")}
         <option value="">A new profile: ${esc(T.name)}</option></select></label>
@@ -782,7 +803,7 @@ async function openJoin(token) {
       await api("POST", "/api/stockroom/teams/join", { token, set });
       forgetJoin(); box.classList.remove("on");
       await switchProfile(set); tab = "team"; render();
-      toast(chars.length ? `You joined ${T.name}. Your characters on this profile now count toward the team.` : `You joined ${T.name}. Import your Stockroom save to add your safehouse to the team.`);
+      toast(chars.length ? `You joined ${T.name}. The safehouses from your imports on this profile are now the team's too.` : `You joined ${T.name}. Import your Stockroom save to add your safehouses to the team.`);
     } catch (err) { go.disabled = false; toast(err.message); }
   };
 }

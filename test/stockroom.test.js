@@ -52,6 +52,9 @@ describe("stockroom", () => {
       { characters: [character({ items: { "Base.Axe": 0 } })] },
       { characters: [character({ items: { "Base.Axe": 1.5 } })] },
       { characters: [character({ items: [] })] },
+      { characters: [character({ houses: [{ key: "not a plot", items: {} }] })] },
+      { characters: [character({ houses: [{ key: "plot:a:1:2:3:4", items: { "Base.Axe": -1 } }] })] },
+      { characters: [character({ houses: "x" })] },
     ]) {
       const r = await api(alice, "PUT", "/api/stockroom", bad);
       assert.equal(r.status, 400, JSON.stringify(bad).slice(0, 80));
