@@ -42,7 +42,7 @@
 </header>
 <div class="pathbar">
   <span>Better Containers keeps these files in</span>
-  <code id="pathTxt">%USERPROFILE%\Zomboid\Lua\BetterContainers</code>
+  <code id="pathTxt">%USERPROFILE%\Zomboid\mod_storage\eury_containers</code>
   <button id="btnCopyPath">Copy folder path</button>
   <span class="muted">In the Open or Save window, paste the path into the address bar or file name box and press Enter to jump there.</span>
 </div>
@@ -189,19 +189,19 @@
     <h2>Save to the game</h2>
     <div class="notice warn show" style="border-radius:6px">Close Project Zomboid first. Better Containers reads these files once when it starts and writes its own copy back when you change a category in game, so edits made while it runs are lost.</div>
     <ol>
-      <li>Download <b>BetterContainers.zip</b>. It holds both files inside a <span class="mono">BetterContainers</span> folder.</li>
-      <li>Extract it into <code class="mono">%USERPROFILE%\Zomboid\Lua</code> and choose to replace the existing files.</li>
+      <li>Download <b>BetterContainers.zip</b>. It holds both files inside an <span class="mono">eury_containers</span> folder.</li>
+      <li>Extract it into <code class="mono">%USERPROFILE%\Zomboid\mod_storage</code> and choose to replace the existing files.</li>
       <li>Start the game. Your categories load with Better Containers.</li>
     </ol>
     <div class="muted" id="saveSummary"></div>
     <div class="acts">
-      <button id="btnCopyLua">Copy Lua folder path</button>
+      <button id="btnCopyLua">Copy mod_storage folder path</button>
       <button id="btnCopyOv">Copy CategoryOverrides.ini text</button>
       <button id="btnCopyDef">Copy CustomCategories.ini text</button>
     </div>
     <div class="acts">
       <button id="btnSaveClose">Close</button>
-      <button id="btnConnectSave" hidden title="Connect %USERPROFILE%\Zomboid\Lua once to save straight into it">Connect Zomboid folder…</button>
+      <button id="btnConnectSave" hidden title="Connect %USERPROFILE%\Zomboid once to save straight into it">Connect Zomboid folder…</button>
       <button id="btnZip">Download BetterContainers.zip</button>
       <button id="btnWrite" class="primary" hidden>Write to the game folder</button>
     </div>
@@ -1110,14 +1110,26 @@ async function loadFiles(list) {
   toast("Files loaded", before);
 }
 // Load: straight from the connected Zomboid folder when there is one (both files, one click), else a file window
-// that opens in Lua\BetterContainers (or wherever these files were last picked), else the plain file input.
+// that opens in mod_storage\eury_containers (or wherever these files were last picked), else the plain file input.
+// Better Containers moved its files there from Lua\BetterContainers in its mod_storage update; the old folder is
+// still read when the new one has nothing yet.
+const BC_FILES = n => /^(CategoryOverrides|CustomCategories)\.ini$/i.test(n);
 $("btnLoad").onclick = async () => {
-  if ((await ZFolder.status()) !== "none") {
-    const got = await ZFolder.files("BetterContainers", n => /^(CategoryOverrides|CustomCategories)\.ini$/i.test(n));
+  const st = await ZFolder.status();
+  if (st !== "none") {
+    const got = ZFolder.reaches(ZFolder.BC) ? await ZFolder.files(ZFolder.BC, BC_FILES) : null;
     if (got && got.length) { loadFiles(got.map(x => x.file)); return; }
-    if (got) toast("No CategoryOverrides.ini or CustomCategories.ini in Lua\\BetterContainers yet. Pick files instead.");
+    const old = await ZFolder.files(ZFolder.BC_OLD, BC_FILES);
+    if (old && old.length) {
+      await loadFiles(old.map(x => x.file));
+      notice("Loaded from the old Lua\\BetterContainers folder. Better Containers now keeps its files in mod_storage\\eury_containers" +
+        (ZFolder.reaches(ZFolder.BC) ? ", and <b>Save to game</b> writes them there." : ": connect the Zomboid folder (Settings) to save them there."), "info");
+      return;
+    }
+    if (st === "lua") toast("Better Containers now keeps its files in mod_storage\\eury_containers. Connect the Zomboid folder in Settings, or pick the files.");
+    else if (got) toast("No CategoryOverrides.ini or CustomCategories.ini in mod_storage\\eury_containers yet. Pick files instead.");
   }
-  const files = await ZFolder.pick("BetterContainers", { accept: [".ini", ".txt"], description: "Better Containers files" });
+  const files = await ZFolder.pick(ZFolder.BC, { accept: [".ini", ".txt"], description: "Better Containers files" });
   if (files === null) $("fileIn").click();
   else if (files.length) loadFiles(files);
 };
@@ -1133,8 +1145,8 @@ async function copyText(t, what) {
   try { await navigator.clipboard.writeText(t); toast(what + " copied"); }
   catch (e) { toast("Copy was blocked by the browser. Select the text by hand instead."); }
 }
-$("btnCopyPath").onclick = () => copyText("%USERPROFILE%\\Zomboid\\Lua\\BetterContainers", "Folder path");
-$("btnCopyLua").onclick = () => copyText("%USERPROFILE%\\Zomboid\\Lua", "Lua folder path");
+$("btnCopyPath").onclick = () => copyText("%USERPROFILE%\\Zomboid\\mod_storage\\eury_containers", "Folder path");
+$("btnCopyLua").onclick = () => copyText("%USERPROFILE%\\Zomboid\\mod_storage", "mod_storage folder path");
 $("btnCopyOv").onclick = () => copyText(overridesIni(), "CategoryOverrides.ini text");
 $("btnCopyDef").onclick = () => copyText(defsIni(), "CustomCategories.ini text");
 $("btnSave").onclick = () => {
@@ -1142,16 +1154,17 @@ $("btnSave").onclick = () => {
   $("saveModal").classList.add("on"); showSaveDirect();
 };
 $("btnSaveClose").onclick = () => $("saveModal").classList.remove("on");
-// With the Zomboid folder connected: write both files into Lua\BetterContainers directly.
+// With the Zomboid folder connected: write both files into mod_storage\eury_containers directly. The old
+// connection to the Lua folder can't reach mod_storage, so it asks for the Zomboid folder instead.
 async function showSaveDirect() {
-  const st = await ZFolder.status();
-  $("btnWrite").hidden = st === "none"; $("btnConnectSave").hidden = !ZFolder.supported || st !== "none";
+  const st = await ZFolder.status(), can = st !== "none" && st !== "lua";
+  $("btnWrite").hidden = !can; $("btnConnectSave").hidden = !ZFolder.supported || can;
 }
 $("btnWrite").onclick = async () => {
   try {
-    await ZFolder.write("BetterContainers", "CategoryOverrides.ini", overridesIni());
-    await ZFolder.write("BetterContainers", "CustomCategories.ini", defsIni());
-    $("zipNote").textContent = "Written to Lua\\BetterContainers. Start the game and your categories load with Better Containers.";
+    await ZFolder.write(ZFolder.BC, "CategoryOverrides.ini", overridesIni());
+    await ZFolder.write(ZFolder.BC, "CustomCategories.ini", defsIni());
+    $("zipNote").textContent = "Written to mod_storage\\eury_containers. Start the game and your categories load with Better Containers.";
     loaded = { overrides: new Map(overrides), defs: new Map(defs), label: "your last save to game" };
     renderStats(); saveDraft(); toast("Saved to the game folder");
   } catch (err) { $("zipNote").textContent = "Couldn't write the files (" + (err && err.message || err) + "). Download the zip instead."; }
@@ -1161,8 +1174,8 @@ document.addEventListener("zfolder", showSaveDirect);
 let downloads = null;
 $("btnZip").onclick = async () => {
   const blob = makeZip([
-    { name: "BetterContainers/CategoryOverrides.ini", text: overridesIni() },
-    { name: "BetterContainers/CustomCategories.ini", text: defsIni() },
+    { name: "eury_containers/CategoryOverrides.ini", text: overridesIni() },
+    { name: "eury_containers/CustomCategories.ini", text: defsIni() },
   ]);
   try {
     if (downloads) await downloads.save({ filename: "BetterContainers.zip", data: blob });
@@ -1171,7 +1184,7 @@ $("btnZip").onclick = async () => {
       a.href = url; a.download = "BetterContainers.zip"; document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 10000);
     }
-    $("zipNote").textContent = "Saved to your Downloads folder. Extract it into %USERPROFILE%\\Zomboid\\Lua (paste that into the File Explorer address bar).";
+    $("zipNote").textContent = "Saved to your Downloads folder. Extract it into %USERPROFILE%\\Zomboid\\mod_storage (paste that into the File Explorer address bar).";
     loaded = { overrides: new Map(overrides), defs: new Map(defs), label: "your last save to game" };
     renderStats(); saveDraft();
   } catch (err) {
