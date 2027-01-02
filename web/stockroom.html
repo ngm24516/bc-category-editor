@@ -816,7 +816,7 @@ async function switchProfile(id) {
 // Stockroom saves live in %USERPROFILE%\Zomboid\Lua\Stockroom. With the Zomboid folder connected (on the
 // editor's Profile settings), the file window opens right there; otherwise it's the browser's own file input.
 async function pickImport() {
-  const f = window.ZFolder ? await ZFolder.pick("Stockroom", { accept: [".txt"], multiple: true, description: "Stockroom saves" }) : null;
+  const f = window.ZFolder ? await ZFolder.pick(ZFolder.STOCK, { accept: [".txt"], multiple: true, description: "Stockroom saves" }) : null;
   if (f === null) return $("fileIn").click();
   if (f.length) importFiles(f);
 }

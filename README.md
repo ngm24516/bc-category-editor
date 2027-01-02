@@ -195,9 +195,12 @@ npm run lint
   (`seller_names`), ATM sell % and other Server Economy overrides (`economy`), mods, .ini load/save and Stockroom. A new
   profile asks for prices from, sell-as names and ATM sell % up front. Migration 017 copied the old per-user
   marketplace choice and seller names into profiles.
-- **Zomboid folder** (`web/zomboid-folder.js`): in Chrome and Edge the user connects `%USERPROFILE%\Zomboid\Lua`
-  once (the handle is kept in IndexedDB); then file windows open in `Lua\BetterContainers` or `Lua\Stockroom`, and
-  .ini files load and save there in one click. Other browsers fall back to the normal file input.
+- **Zomboid folder** (`web/zomboid-folder.js`): in Chrome and Edge the user connects `%USERPROFILE%\Zomboid`
+  once (the handle is kept in IndexedDB); then file windows open in `mod_storage\eury_containers` (Better
+  Containers, since its mod_storage update) or `Lua\Stockroom`, and .ini files load and save there in one click.
+  Loading falls back to the old `Lua\BetterContainers`. A connection to the Lua folder from before the update still
+  reaches Stockroom and the old folder, and asks for the Zomboid folder to save. Other browsers fall back to the
+  normal file input.
 
 ## Stockroom
 
