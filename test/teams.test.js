@@ -136,6 +136,13 @@ describe("stockroom teams", () => {
     assert.equal((await api(bob, "DELETE", `/api/stockroom/${aliceChar.id}`)).status, 404);
     assert.equal((await api(bob, "GET", `/api/stockroom/${aliceChar.id}/history`)).status, 404);
     assert.deepEqual((await json(await api(bob, "GET", "/api/stockroom"))).body.characters, []);
+    const c = await pool.connect();
+    try {   // and not through row-level security either (migration 022 took that policy away)
+      await c.query("BEGIN");
+      await c.query("SELECT set_config('app.user_id', (SELECT id::text FROM users WHERE username = 'bob'), true)");
+      assert.equal((await c.query("SELECT count(*)::int AS n FROM stockroom_characters")).rows[0].n, 0);
+      await c.query("ROLLBACK");
+    } finally { c.release(); }
     // Members can't manage the team.
     assert.equal((await api(bob, "PATCH", `/api/stockroom/teams/${team.id}`, { name: "Bob's" })).status, 403);
     assert.equal((await api(bob, "POST", `/api/stockroom/teams/${team.id}/invites`, {})).status, 403);
