@@ -92,8 +92,11 @@ describe("marketplaces", () => {
     assert.equal((await (await api(alice, "GET", "/api/markets")).json()).choice, null);
     // The table itself is protected by row-level security, not only by the API.
     await api(alice, "PUT", "/api/markets/choice", { marketplaceId: m.id });
-    const { rows } = await pool.query("SELECT count(*)::int AS n FROM user_marketplaces");
-    assert.equal(rows[0].n, 0, "without app.user_id set, no rows are visible");
+    if (h.rlsEnforced) assert.equal((await pool.query("SELECT count(*)::int AS n FROM user_marketplaces")).rows[0].n, 0, "without app.user_id set, no rows are visible");
+    // Clearing a choice clears only your own.
+    await api(bob, "PUT", "/api/markets/choice", { marketplaceId: m.id });
+    await api(alice, "PUT", "/api/markets/choice", { marketplaceId: null });
+    assert.equal((await (await api(bob, "GET", "/api/markets")).json()).choice, m.id);
   });
 
   test("overpriced listings are left out: placeholder prices and far-above-median ones; admins can change the rules", async () => {

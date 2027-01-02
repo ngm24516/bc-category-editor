@@ -83,7 +83,7 @@ const characterJson = r => ({
 async function ownSet(db, id) {
   if (id === undefined || id === null || id === "") return null;
   if (typeof id !== "string" || !UUID.test(id)) throw new Invalid("set must be one of your profiles");
-  const ok = await db.query("SELECT 1 FROM category_sets WHERE id = $1", [id]);
+  const ok = await db.query("SELECT 1 FROM category_sets WHERE id = $1 AND user_id = app_user_id()", [id]);
   if (!ok.rowCount) throw new Invalid("set must be one of your profiles");
   return id;
 }
@@ -127,7 +127,7 @@ export function createStockroomRouter({ pool, requireUser }) {
     const rows = await withUser(pool, req.user.id, async db => {
       const set = await ownSet(db, req.query.set);
       return (await db.query(
-        `SELECT c.*, (SELECT count(*) FROM stockroom_snapshots s WHERE s.character_id = c.id) AS imports
+        `SELECT c.*, (SELECT count(*) FROM stockroom_snapshots s WHERE s.character_id = c.id AND s.user_id = c.user_id) AS imports
            FROM stockroom_characters c WHERE c.user_id = app_user_id() AND ($1::uuid IS NULL OR c.set_id = $1 OR c.set_id IS NULL)
           ORDER BY c.imported_at DESC`, [set])).rows;
     });
@@ -138,7 +138,7 @@ export function createStockroomRouter({ pool, requireUser }) {
     const rows = await withUser(pool, req.user.id, async db => {
       const set = await ownSet(db, req.query.set);
       if (!set) throw new Invalid("Give the profile: ?set=");
-      return (await db.query("SELECT id, kind, key, target FROM stockroom_targets WHERE set_id = $1 ORDER BY kind, key", [set])).rows;
+      return (await db.query("SELECT id, kind, key, target FROM stockroom_targets WHERE set_id = $1 AND user_id = app_user_id() ORDER BY kind, key", [set])).rows;
     });
     res.json({ targets: rows.map(r => ({ id: r.id, kind: r.kind, key: r.key, target: Number(r.target) })) });
   }));
@@ -148,14 +148,14 @@ export function createStockroomRouter({ pool, requireUser }) {
     const rows = await withUser(pool, req.user.id, async db => {
       const set = await ownSet(db, req.body?.set);
       if (!set) throw new Invalid("Send { set, targets }");
-      await db.query("DELETE FROM stockroom_targets WHERE set_id = $1", [set]);
+      await db.query("DELETE FROM stockroom_targets WHERE set_id = $1 AND user_id = app_user_id()", [set]);
       if (targets.length) {
         await db.query(
           `INSERT INTO stockroom_targets (user_id, set_id, kind, key, target)
            SELECT $1, $2, k, NULLIF(ky, ''), t FROM unnest($3::text[], $4::text[], $5::numeric[]) AS x(k, ky, t)`,
           [req.user.id, set, targets.map(t => t.kind), targets.map(t => t.key ?? ""), targets.map(t => t.target)]);
       }
-      return (await db.query("SELECT id, kind, key, target FROM stockroom_targets WHERE set_id = $1 ORDER BY kind, key", [set])).rows;
+      return (await db.query("SELECT id, kind, key, target FROM stockroom_targets WHERE set_id = $1 AND user_id = app_user_id() ORDER BY kind, key", [set])).rows;
     });
     res.json({ targets: rows.map(r => ({ id: r.id, kind: r.kind, key: r.key, target: Number(r.target) })) });
   }));
@@ -168,7 +168,7 @@ export function createStockroomRouter({ pool, requireUser }) {
       const ch = await db.query("SELECT id FROM stockroom_characters WHERE id = $1 AND user_id = app_user_id()", [req.params.id]);
       if (!ch.rowCount) return null;
       const snaps = (await db.query(
-        `SELECT id, sequence, imported_at, items FROM stockroom_snapshots WHERE character_id = $1 ORDER BY imported_at DESC, id DESC`,
+        `SELECT id, sequence, imported_at, items FROM stockroom_snapshots WHERE character_id = $1 AND user_id = app_user_id() ORDER BY imported_at DESC, id DESC`,
         [req.params.id])).rows;
       return snaps;
     });
@@ -215,16 +215,16 @@ export function createStockroomRouter({ pool, requireUser }) {
           [req.user.id, c.identity, c.label, c.sequence, JSON.stringify(c.houses), JSON.stringify(c.items), set])).rows[0];
         // A snapshot when the inventory changed since the last one; the oldest go past the limit.
         const last = (await db.query(
-          "SELECT items FROM stockroom_snapshots WHERE character_id = $1 ORDER BY imported_at DESC, id DESC LIMIT 1", [row.id])).rows[0];
+          "SELECT items FROM stockroom_snapshots WHERE character_id = $1 AND user_id = app_user_id() ORDER BY imported_at DESC, id DESC LIMIT 1", [row.id])).rows[0];
         if (!last || !sameItems(c.items, last.items)) {
           await db.query("INSERT INTO stockroom_snapshots (user_id, character_id, sequence, items) VALUES ($1, $2, $3, $4)",
             [req.user.id, row.id, c.sequence, JSON.stringify(c.items)]);
           await db.query(
-            `DELETE FROM stockroom_snapshots WHERE character_id = $1 AND id NOT IN (
+            `DELETE FROM stockroom_snapshots WHERE character_id = $1 AND user_id = app_user_id() AND id NOT IN (
                SELECT id FROM stockroom_snapshots WHERE character_id = $1 ORDER BY imported_at DESC, id DESC LIMIT $2)`,
             [row.id, STOCKROOM_LIMITS.snapshots]);
         }
-        row.imports = (await db.query("SELECT count(*) FROM stockroom_snapshots WHERE character_id = $1", [row.id])).rows[0].count;
+        row.imports = (await db.query("SELECT count(*) FROM stockroom_snapshots WHERE character_id = $1 AND user_id = app_user_id()", [row.id])).rows[0].count;
         out.push(row);
       }
       // A profile in a team: its safehouses update the team's (server/teams.js).

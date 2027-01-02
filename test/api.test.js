@@ -234,7 +234,8 @@ describe("authorization: users only ever see their own data", () => {
     assert.deepEqual((await (await api(alice, "GET", "/api/sets")).json()).map(x => x.id), [alice2.id]);
   });
 
-  test("in the database itself: row-level security hides other users' rows even from raw SQL", async () => {
+  test("in the database itself: row-level security hides other users' rows even from raw SQL", async t => {
+    if (!h.rlsEnforced) return t.skip("the test database role skips row-level security");
     const { rows: [b] } = await pool.query("SELECT id FROM users WHERE username = 'bob'");
     const seen = await withUser(pool, b.id, async db => ({
       sets: (await db.query("SELECT * FROM category_sets")).rowCount,
@@ -244,12 +245,13 @@ describe("authorization: users only ever see their own data", () => {
     assert.deepEqual(seen, { sets: 0, overrides: 0, defs: 0 });
   });
 
-  test("with no user set, the database returns nothing", async () => {
+  test("with no user set, the database returns nothing", async t => {
+    if (!h.rlsEnforced) return t.skip("the test database role skips row-level security");
     const { rowCount } = await pool.query("SELECT * FROM overrides");
     assert.equal(rowCount, 0);
   });
 
-  test("Bob can't attach rows to Alice's setup by guessing its id", async () => {
+  test("Bob can't attach rows to Alice's setup by guessing its id", async () => {   // the foreign key, not RLS
     const { rows: [b] } = await pool.query("SELECT id FROM users WHERE username = 'bob'");
     await assert.rejects(withUser(pool, b.id, db => db.query(
       "INSERT INTO overrides (set_id, user_id, item, category) VALUES ($1, $2, 'Base.Axe', 'X')", [aliceSet.id, b.id])));
